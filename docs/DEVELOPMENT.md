@@ -31,6 +31,20 @@ iconutil -c icns build/AppIcon.iconset -o Resources/AppIcon.icns
 
 签名用的是钥匙串里的本地自签名证书「AgentDock Local Signing」，签名要求固定。所以在「系统设置 → 隐私与安全性 → 辅助功能」里授权一次后，重新编译也不用再授权。
 
+## 测试
+
+单元测试在 `Tests/`：每个测试是一个不带参数的函数，名字以 `test` 开头，断言用 `expect(_:_:)` / `expectEq(_:_:_:)`。运行：
+
+```bash
+tools/test.sh
+```
+
+它把 `Sources/`（除 `main.swift`）和 `Tests/` 一起编成一个命令行程序再运行，不用装到“应用程序”里。测的是不依赖界面和原应用的逻辑：解析记录、拼看板、改配置文件这些。
+
+聊天页用到的脚本用 Node 测，放在 `tools/test-*.mjs`，直接 `node tools/test-xxx.mjs`。
+
+GitHub Actions（`.github/workflows/ci.yml`）在每次推送和 PR 上编译一遍并跑上面的测试。CI 上没有签名证书，用的是 `CONVOY_SKIP_SIGN=1 ./build.sh`。
+
 ## 界面语言
 
 - 中文（默认）和英文两套。界面文案统一写成 `tr("中文", "English")`（`Sources/Lang.swift`），聊天页里同样用 `tr('中文','English')`，语言由 Swift 在页面加载前注入 `window.AD_LANG`。
@@ -91,10 +105,11 @@ iconutil -c icns build/AppIcon.iconset -o Resources/AppIcon.icns
   - 重命名在那一行里原地改：回车保存，Esc 取消，点别处也会保存。
   - 删除也在那一行里原地确认，不弹窗。
 - **底部**：权限提示、操作结果，以及用量卡片。
-  - 每个应用一组，每项一条进度条，后面是已用百分比和重置时间（北京时间）；超过 80% 进度条变红；可以折叠。
+  - 每个应用一组，每项一条进度条，后面是已用百分比和重置时间（系统时区）；超过 80% 进度条变红；可以折叠。
   - 启动时读一次，之后每 15 分钟一次，也可以手动刷新。
   - Claude：在后台点开输入框旁的「用量」面板，读 5 小时和每周两条进度条，读完关掉；
   - Codex：在后台点开它的用量菜单，读完关掉；
+  - 你正在用 Claude / Codex（它在最前面）时不去点它们的界面，免得面板在你眼前弹出来：Claude 沿用上次读到的，Codex 退回用会话记录里的数字；
   - Antigravity：调它本地服务的只读接口 `RetrieveUserQuotaSummary`，按 Gemini、Claude/GPT 两组显示每周和 5 小时剩余。
 
 ## 右栏：对话
@@ -107,7 +122,7 @@ iconutil -c icns build/AppIcon.iconset -o Resources/AppIcon.icns
   - 命令显示实际执行的那一行，MCP 调用显示它自带的标题。
   - 回复后面有「已编辑 N 个文件 +a −b」卡片，点开看文件列表。
   - 用户消息和每轮结束都标时间，跨天有日期分隔线。
-- **时间**：全应用固定按北京时间（Asia/Shanghai）显示，不受系统或 `TZ` 环境变量影响。
+- **时间**：全应用按系统时区显示（`Zone.swift` 的 `appZone`，从 `/etc/localtime` 读；聊天页由 Swift 注入 `window.AD_TZ`），不受 `TZ` 环境变量影响：从终端带着 `TZ` 启动时 `TimeZone.current` 会跟着变，显示的时间就和系统时钟对不上。系统时区在运行中变了（出差、改设置）会收到 `NSSystemTimeZoneDidChange`，`appZone` 重新读，聊天页由 Swift 调 `AD.setTimezone` 原地换时区、重画时间（不重新加载，草稿和附件都留着）。
 - **步骤**
   - 连续的工具调用和思考默认折叠成一行摘要，比如“已处理 2 分 · 6 个步骤 · 运行命令 ×4、读取 ×2”。
   - Codex 的过程说明也收在里面，只露出最终回复。
@@ -155,8 +170,8 @@ iconutil -c icns build/AppIcon.iconset -o Resources/AppIcon.icns
 - **自动更新**：会话一轮回复结束后等 90 秒，期间同一项目别的会话也结束就合在一起，把这轮新增的用户消息和回复（不含工具调用）交给 agent 增量更新。Convoy 没开时结束的轮次，下次启动时补上。
 - **汇总 agent**：总览或详情页底部可选。
   - Claude Code 命令行（Opus 5.5 默认 / Sonnet 5.5 / Haiku 5.5）、Codex 命令行（config.toml 的默认模型，可选强度）：无界面运行，不给工具、不跑你配的钩子、不留会话记录。
-  - Gemini（4 Neon 高 / 中、3.8 Flash）：借开着的 Antigravity，用 agentapi 临时开一个标题为「Convoy 看板汇总」的对话，拿到回复就用 DeleteCascadeTrajectory 删掉；这种对话不进会话列表。它带工具、权限按 Antigravity 的全局预设，只能在提示里要求不用工具。
-  - 被模型的安全过滤误拦（实测语音研究类内容 Opus、Sonnet 都会被拦）或 Antigravity 没开时，按 Opus → Sonnet → Gemini → Codex → Haiku 的顺序换下一个重试。每次调用约 10–100 秒，花的是对应账号的额度。
+  - Gemini（4 Neon 高 / 中、3.8 Flash）：借开着的 Antigravity，用 agentapi 临时开一个标题为「Convoy 看板汇总」的对话，拿到回复就用 DeleteCascadeTrajectory 删掉；这种对话不进会话列表。它带工具、权限按 Antigravity 的全局预设，只能在提示里要求不用工具。所以 Antigravity 的全局预设是 Turbo / Auto 时（命令不经确认就能执行）不借它，读不到预设时也一样。
+  - 被模型的安全过滤误拦（实测语音研究类内容 Opus、Sonnet 都会被拦）、Antigravity 没开、或它的权限预设不允许借 Gemini 时，按 Opus → Sonnet → Gemini → Codex → Haiku 的顺序换下一个重试。每次调用约 10–100 秒，花的是对应账号的额度。
 - **会话读到看板**（默认关，底部“会话自动读到看板”开关，打开前弹窗说明）：在 Claude Code（`~/.claude/settings.json`，以及本机配置里其他 Claude 账号的 settings.json）和 Codex（`~/.codex/hooks.json`）里加一个钩子 `Convoy --board-hook`，挂在“发消息时”和“会话开始 / 压缩后”。钩子按会话 id 查 `~/.agentdock/boards/sessions.json` 找到所属项目，看板自上次注入后有变化、或会话刚开始 / 刚压缩时，把 `~/.agentdock/boards/.ctx/<项目 id>.txt`（总目标、现状、等你定、各大类进度、有效 / 无效做法）附进这一轮；没变化什么都不加。改配置前各备份一份 `.agentdock-backup`，只动带 `--board-hook` 的条目。Codex 第一次用到时会请你确认信任这个钩子。Antigravity 没有钩子，读不到。
 - **项目文件**：每个项目一份完整 Markdown `~/.agentdock/boards/<项目名>.md`，目录里还有 `README.md` 索引。不开钩子时，可以用 ⋯ →「复制给 agent 的提示」让会话先读这份文件。
 - **存储**：看板内容、归类、汇总进度在 `~/Library/Application Support/AgentDock/board.json`。
@@ -244,7 +259,7 @@ Claude 用 AskUserQuestion 向你提问时（原应用里是一张带选项的�
 
 ## 排查
 
-日志在 `~/Library/Application Support/AgentDock/send-debug.log`。下面几条命令都只读，或者打开后会原样复原：
+日志在 `~/Library/Application Support/AgentDock/send-debug.log`。发出去的消息正文不记，只记长度和核对结果；文件超过 1 MB 时转成 `send-debug.log.1`（只留这一份旧的）。诊断模式（`--test-xxx`）和主程序会同时写这个文件，转存和写入靠旁边的 `send-debug.log.lock` 这把文件锁排队。下面几条命令都只读，或者打开后会原样复原：
 
 ```bash
 open -n -g build/Convoy.app --args --dump-ax <应用路径> <输出文件>
