@@ -86,7 +86,7 @@ func agyRPC(_ method: String, _ body: [String: Any]) async throws -> [String: An
 func runAgentapi(_ args: [String]) throws -> String {
     let hub = try agyHub()
     let p = Process()
-    p.executableURL = URL(fileURLWithPath: "/Applications/Antigravity.app/Contents/Resources/bin/language_server")
+    p.executableURL = URL(fileURLWithPath: agyServer)
     p.arguments = ["agentapi"] + args
     var env = ProcessInfo.processInfo.environment
     env["ANTIGRAVITY_LS_ADDRESS"] = "127.0.0.1:\(hub.port)"
