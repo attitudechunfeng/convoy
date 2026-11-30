@@ -165,6 +165,8 @@ final class Model: ObservableObject {
     @Published var query = "" { didSet { scheduleSearch() } }
     @Published var hits: [SearchHit] = []
     @Published var searching = false
+    /// 系统时区每变一次加一。侧栏每行的时间是按传进来的时区算的，靠这个让各行重新取时区
+    @Published private(set) var zoneRevision = 0
     private var searchGen = 0
     private let searchQueue = DispatchQueue(label: "agentdock.search", qos: .utility)
     private var warmed = false
@@ -256,6 +258,12 @@ final class Model: ObservableObject {
             }
         }
         Timer.scheduledTimer(withTimeInterval: 15 * 60, repeats: true) { [weak self] _ in self?.refreshUsage() }
+        // 系统时区变了：先放掉时区缓存，再让侧栏各行重新取时区；用量卡片上的重置时间是按旧时区排好版的，重新读一遍
+        NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main) { [weak self] _ in
+            systemTimeZoneDidChange()
+            self?.zoneRevision += 1
+            self?.refreshUsage()
+        }
     }
 
     private var watchers: [FileWatcher] = []
@@ -459,7 +467,7 @@ final class Model: ObservableObject {
         guard !usageLoading else { return }
         usageLoading = true
         Task { @MainActor in
-            usage = await readUsage()
+            usage = await readUsage(previous: usage)
             usageTime = Date()
             usageLoading = false
         }
@@ -528,22 +536,37 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
         web = ClickThroughWebView(frame: .zero, configuration: cfg)
         super.init()
         cfg.userContentController.add(self, name: "ad")
-        // 告诉聊天页用哪种语言（页面里用 tr('中文','English') 取文案）
-        cfg.userContentController.addUserScript(WKUserScript(source: "window.AD_LANG = '\(appLang)';", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        cfg.userContentController.addUserScript(WKUserScript(source: Self.pagePrelude, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         // 切换语言：换掉注入的语言、重新加载聊天页（加载完会把当前会话再推一遍）
-        NotificationCenter.default.addObserver(forName: .languageChanged, object: nil, queue: .main) { [weak self] _ in
+        NotificationCenter.default.addObserver(forName: .languageChanged, object: nil, queue: .main) { [weak self] _ in self?.reloadPage() }
+        // 系统时区变了：先把缓存的时区放掉，再让页面原地换时区、重画时间。
+        // 不重新加载页面，没发出去的草稿和附件要留着
+        NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main) { [weak self] _ in
+            systemTimeZoneDidChange()
             guard let self else { return }
-            let uc = self.web.configuration.userContentController
-            uc.removeAllUserScripts()
-            uc.addUserScript(WKUserScript(source: "window.AD_LANG = '\(appLang)';", injectionTime: .atDocumentStart, forMainFrameOnly: true))
-            self.ready = false
-            self.web.reload()
+            self.pushTimezone()
         }
         web.navigationDelegate = self
         web.setValue(false, forKey: "drawsBackground")
         let res = Bundle.main.resourceURL!
         web.loadFileURL(res.appendingPathComponent("chat.html"), allowingReadAccessTo: res)
         // 不定时轮询：对话记录、后台任务输出文件一变就重读（见 rewatch）；批准卡片在状态变了、记录变了时去找
+    }
+
+    /// 页面开始前注入：界面语言（页面里用 tr('中文','English') 取文案）、显示时间用的时区
+    private static var pagePrelude: String { "window.AD_LANG = '\(appLang)'; window.AD_TZ = '\(appZone.identifier)';" }
+
+    private func reloadPage() {
+        let uc = web.configuration.userContentController
+        uc.removeAllUserScripts()
+        uc.addUserScript(WKUserScript(source: Self.pagePrelude, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        ready = false
+        web.reload()
+    }
+
+    /// 把现在的系统时区发给页面，页面原地换掉时区、重画时间
+    private func pushTimezone() {
+        js("AD.setTimezone(\(jsonString([appZone.identifier])))")
     }
 
     // MARK: 文件变动通知：盯住正在看的这条会话的记录文件和还在跑的后台任务输出文件
@@ -734,11 +757,11 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
     }
 
     private func encode(_ v: some Encodable) -> String {
-        String(decoding: try! JSONEncoder().encode(v), as: UTF8.self)
+        (try? JSONEncoder().encode(v)).map { String(decoding: $0, as: UTF8.self) } ?? "null"
     }
 
     private func jsonString(_ v: Any) -> String {
-        String(decoding: try! JSONSerialization.data(withJSONObject: v), as: UTF8.self)
+        (try? JSONSerialization.data(withJSONObject: v)).map { String(decoding: $0, as: UTF8.self) } ?? "null"
     }
 
     private struct Header: Encodable {
@@ -826,13 +849,15 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
     // MARK: 页面发来的消息
 
     func userContentController(_ uc: WKUserContentController, didReceive msg: WKScriptMessage) {
-        let body = msg.body as! [String: Any]
-        let type = body["type"] as! String
+        // 页面发来的消息：格式不对就当没收到，不让它把应用带崩
+        guard let body = msg.body as? [String: Any], let type = body["type"] as? String else { return }
         if type == "ready" {
             ready = true
             lastHeader = ""
             lastSig = ""; lastSent = 0
             pushHeader()
+            // 页面加载期间系统时区可能已经变了：注入的是加载那一刻的，这里再发一次现在的
+            pushTimezone()
             reload()
             checkApproval()
             updateLiveTimer()
@@ -875,17 +900,19 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
         case "saveBlob":
             // 粘贴 / 拖进来的图片没有路径，先存到本地
             let name = (body["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "pasted.png"
-            let b64 = (body["data"] as! String).split(separator: ",").last.map(String.init) ?? ""
+            guard let data = body["data"] as? String else { throw SendError(message: tr("图片数据读不懂", "Couldn't read the image data")) }
+            let b64 = data.split(separator: ",").last.map(String.init) ?? ""
             let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("AgentDock/uploads")
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let f = dir.appendingPathComponent("\(Int(Date().timeIntervalSince1970 * 1000))-\(name)")
-            try Data(base64Encoded: b64)!.write(to: f)
+            guard let bytes = Data(base64Encoded: b64) else { throw SendError(message: tr("图片数据读不懂", "Couldn't read the image data")) }
+            try bytes.write(to: f)
             reply("attached", ["files": [["path": f.path, "name": name]], "thumb": body["thumb"] as? Bool ?? false])
         case "send":
             let files = body["files"] as? [String] ?? []
             let (sess, dr) = (session, draft)
-            let raw = body["text"] as! String
+            guard let raw = body["text"] as? String else { return }
             let text = await Task.detached { self.withAttachments(raw, files, session: sess, draft: dr) }.value
             if let d = draft {
                 let t0 = Date()
@@ -914,15 +941,14 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
             reply("result", ["ok": true, "type": type, "notice": ""])
             confirmArrived(s, text)
         case "sendNow":
-            guard let s = session else { return }
-            try await model?.sendNow(s.id, body["qid"] as! String)
+            guard let s = session, let qid = body["qid"] as? String else { return }
+            try await model?.sendNow(s.id, qid)
             reply("result", ["ok": true, "type": type, "notice": tr("已立即发送，\(s.app) 会在当前任务里处理它", "Sent now. \(s.app) will handle it in the current task.")])
         case "unqueue":
-            guard let s = session else { return }
-            model?.unqueue(s.id, body["qid"] as! String)
+            guard let s = session, let qid = body["qid"] as? String else { return }
+            model?.unqueue(s.id, qid)
         case "approve":
-            guard let s = session, let a = approval else { return }
-            let i = body["index"] as! Int
+            guard let s = session, let a = approval, let i = body["index"] as? Int, a.labels.indices.contains(i) else { return }
             try await answerApproval(s, a, i)
             setApproval(nil)
             reply("result", ["ok": true, "type": type, "notice": tr("已\(a.labels[i])", "Chose “\(a.labels[i])”")])
@@ -941,7 +967,7 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
             try await stopSession(s)
             reply("result", ["ok": true, "type": type, "notice": tr("已让 \(s.app) 停止", "Stopped \(s.app).")])
         case "chip":
-            guard let chip = Chip(rawValue: body["chip"] as! String) else { return }
+            guard let name = body["chip"] as? String, let chip = Chip(rawValue: name) else { return }
             if let m = menu { await closeChip(m); menu = nil }
             if let d = draft {
                 if d.kind == .antigravity {
@@ -966,14 +992,16 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
             reply("menu", ["chip": chip.rawValue, "items": m.labels, "current": m.before])
         case "choose":
             if draft != nil, let chip = agyChip {
-                let c = agyChoices[body["index"] as! Int]
+                guard let i = body["index"] as? Int, agyChoices.indices.contains(i) else { return }
+                let c = agyChoices[i]
                 if chip == .model { draftModel = c.label; draftAgyModelId = c.id } else { draftPerm = c.label }
                 agyChip = nil
                 reply("menuDone", ["chip": chip.rawValue, "current": c.label])
                 return
             }
             guard let m = menu else { return }
-            let more = await chooseChip(m, body["index"] as! Int)
+            guard let i = body["index"] as? Int else { return }
+            let more = await chooseChip(m, i)
             if more {
                 reply("menu", ["chip": m.chip.rawValue, "items": m.labels, "current": m.before])
             } else {
@@ -1027,10 +1055,13 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
         }
     }
 
+    /// 聊天页里的链接只交给系统打开这几种地址；别的协议（file:、各个应用自己的）不处理
+    private static let linkSchemes: Set<String> = ["http", "https", "mailto"]
+
     // 链接一律用系统浏览器打开，页面本身不跳走
     func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         if a.navigationType == .linkActivated, let u = a.request.url {
-            NSWorkspace.shared.open(u)
+            if let s = u.scheme?.lowercased(), Self.linkSchemes.contains(s) { NSWorkspace.shared.open(u) }
             decisionHandler(.cancel)
             return
         }

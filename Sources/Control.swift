@@ -136,6 +136,7 @@ func chooseChip(_ m: OpenMenu, _ index: Int) async -> Bool {
         await sleep(0.3)
         return true
     }
+    guard m.items.indices.contains(index) else { return false }
     let before = Set(menuItems(m.ax).map { $0.label })
     AXUIElementPerformAction(m.items[index].el, kAXPressAction as CFString)
     await sleep(0.5)
@@ -342,23 +343,27 @@ struct UsageApp: Identifiable, Hashable {
     let items: [UsageItem]
 }
 
-private let bjFormatter: DateFormatter = {
+/// 每次现建，系统时区在运行中变了才跟得上
+private var usageFormatter: DateFormatter {
     let f = DateFormatter()
-    f.timeZone = TimeZone(identifier: "Asia/Shanghai")
+    f.timeZone = appZone
     f.locale = Locale(identifier: "en_US_POSIX")
     f.dateFormat = tr("M月d日 HH:mm", "MMM d HH:mm")
     return f
-}()
+}
 
 /// 用量：
 /// - Claude：在后台点开输入框旁的“用量”面板，读两条进度条（5 小时、每周）和各自的重置时间，读完按 Esc 关掉
 /// - Antigravity：本地服务的只读接口
 /// - Codex：点开侧栏“用量”菜单读完关掉
-func readUsage() async -> [UsageApp] {
+/// 你正在用 Claude / Codex（它在最前面）时不去点它们的界面，面板会在你眼前弹出来：
+/// Claude 沿用上次读到的（previous），Codex 退回用会话记录里的数字
+func readUsage(previous: [UsageApp] = []) async -> [UsageApp] {
     guard AXIsProcessTrusted() else { return [] }
     var out: [UsageApp] = []
     for (name, path) in claudeApps {
         guard let app = runningApp(path) else { continue }
+        if isFrontmost(path) { out += previous.filter { $0.appPath == path }; continue }
         let ax = AXUIElementCreateApplication(app.processIdentifier)
         enableWebAX(ax)
         guard let b = axNodes(ax).first(where: { $0.role == "AXPopUpButton" && L.anyPrefix($0.label, L.claudeUsagePrefix) }) else { continue }
@@ -387,7 +392,7 @@ func readUsage() async -> [UsageApp] {
             for bk in (g["buckets"] as? [[String: Any]]) ?? [] {
                 guard let f = bk["remainingFraction"] as? Double else { continue }
                 let w = bk["window"] as? String == "weekly" ? tr("每周", "weekly") : bk["window"] as? String == "5h" ? tr("5 小时", "5-hour") : (bk["window"] as? String ?? "")
-                let reset = (bk["resetTime"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }.map { tr(bjFormatter.string(from: $0) + " 重置", "Resets " + bjFormatter.string(from: $0)) } ?? ""
+                let reset = (bk["resetTime"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }.map { tr(usageFormatter.string(from: $0) + " 重置", "Resets " + usageFormatter.string(from: $0)) } ?? ""
                 items.append(UsageItem(label: "\(gname) \(w)", used: 1 - f, note: reset))
             }
         }
@@ -398,7 +403,7 @@ func readUsage() async -> [UsageApp] {
     let fileUsage = codexUsageFromFiles()
     if let f = fileUsage, Date().timeIntervalSince(f.at) < 30 * 60 {
         out.append(UsageApp(app: "Codex", appPath: codexAppPath, items: f.items))
-    } else if let app = runningApp(codexAppPath), let items = await codexUsageFromUI(app), !items.isEmpty {
+    } else if let app = runningApp(codexAppPath), !isFrontmost(codexAppPath), let items = await codexUsageFromUI(app), !items.isEmpty {
         out.append(UsageApp(app: "Codex", appPath: codexAppPath, items: items))
     } else if let f = fileUsage {
         out.append(UsageApp(app: "Codex", appPath: codexAppPath, items: f.items))
@@ -437,7 +442,7 @@ func codexUsageFromFiles() -> (items: [UsageItem], at: Date)? {
                     items.append(UsageItem(label: label, used: 0, note: tr("已重置", "Reset")))
                 } else {
                     items.append(UsageItem(label: label, used: used / 100,
-                                           note: reset.map { tr(bjFormatter.string(from: $0) + " 重置", "Resets " + bjFormatter.string(from: $0)) } ?? ""))
+                                           note: reset.map { tr(usageFormatter.string(from: $0) + " 重置", "Resets " + usageFormatter.string(from: $0)) } ?? ""))
                 }
             }
             if let c = rl["credits"] as? [String: Any], c["unlimited"] as? Bool != true,
