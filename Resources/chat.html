@@ -2,7 +2,8 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' file:; style-src 'unsafe-inline'; img-src data: file:">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' file:; style-src 'unsafe-inline'; img-src data: blob: file:">
 <title>Convoy</title>
 <style>
 :root {
@@ -324,6 +325,20 @@ textarea::placeholder { color: var(--faint); }
 .hint { text-align: center; font-size: 11px; }
 .dd { border-radius: 14px; border-color: var(--line); box-shadow: var(--shadow); }
 .dd .it { border-radius: 9px; }
+
+/* 手机远程：这个页面放在手机网页应用的框架里，外层左上角有返回按钮 */
+html.remote header { padding: 9px 12px 8px 46px; min-height: 52px; }
+html.remote #openApp, html.remote .hint { display: none; }
+html.remote #log { padding: 14px 14px 24px; }
+html.remote #queued { padding: 0 14px; }
+html.remote footer { padding: 18px 8px 8px; }
+html.remote textarea { font-size: 16px; }
+html.remote .user .wrap > div:first-child { font-size: 15px; padding: 9px 14px; }
+html.remote .dd { max-width: calc(100vw - 32px); max-height: 50vh; }
+html.remote pre { white-space: pre-wrap; word-break: break-word; }
+html.remote .box { padding: 8px 8px 6px 12px; }
+html.remote .bar { gap: 2px; }
+html.remote .chip { padding: 3px 6px; max-width: 34vw; overflow: hidden; text-overflow: ellipsis; }
 </style>
 </head>
 <body>
@@ -368,7 +383,22 @@ textarea::placeholder { color: var(--faint); }
 <script src="markdown.js"></script>
 <script>
 const $ = id => document.getElementById(id);
-const post = m => window.webkit.messageHandlers.ad.postMessage(m);
+// 手机远程：页面放在手机网页应用的框架里，消息交给外层经中继转给 Mac；复制、选图片在手机上自己做
+const REMOTE = window.parent !== window && typeof window.parent.convoyPost === 'function';
+if (REMOTE) { document.documentElement.classList.add('remote'); window.AD_LANG = window.parent.AD_LANG; window.AD_TZ = window.parent.AD_TZ; }
+const post = m => {
+  if (!REMOTE) return window.webkit.messageHandlers.ad.postMessage(m);
+  if (m.type === 'copy') { if (navigator.clipboard) navigator.clipboard.writeText(m.text); return; }
+  if (m.type === 'pick') { remotePick(); return; }
+  window.parent.convoyPost(m);
+};
+function remotePick() {
+  const f = document.createElement('input');
+  f.type = 'file'; f.accept = 'image/*'; f.multiple = true;
+  f.onchange = () => takeFiles([...f.files]);
+  f.click();
+  setTimeout(() => AD.pickDone(), 300);
+}
 // 界面语言：Swift 在页面开始时注入 window.AD_LANG（'zh' 或 'en'），默认中文
 const tr = (zh, en) => (window.AD_LANG === 'en' ? en : zh);
 const EN = () => window.AD_LANG === 'en';
@@ -978,8 +1008,30 @@ $('attach').addEventListener('click', () => {
 });
 // 粘贴、拖进来的文件：读成数据交给 Swift 存到本地，换回路径
 const pendingThumbs = [];
+// 手机上的照片先缩到长边 1600 像素再传，省流量
+function shrink(file) {
+  return new Promise(res => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url); res(c.toDataURL('image/jpeg', 0.85));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); res(null); };
+    img.src = url;
+  });
+}
 function takeFiles(files) {
   for (const f of files) {
+    if (REMOTE && (isImg(f.name) || f.type.startsWith('image/'))) {
+      shrink(f).then(d => {
+        if (!d) return;
+        pendingThumbs.push(d);
+        post({ type: 'saveBlob', name: (f.name || 'photo').replace(/\.[^.]+$/, '') + '.jpg', data: d, thumb: true });
+      });
+      continue;
+    }
     const r = new FileReader();
     r.onload = () => {
       const img = isImg(f.name) || f.type.startsWith('image/');
@@ -1034,7 +1086,7 @@ window.AD = {
       if (s.draft) render();
       if (!S.sending) notice('');
       $('scroll').scrollTop = 0;
-      input.focus();
+      if (!REMOTE) input.focus();   // 手机上打开会话不弹键盘
     }
   },
   setItems(items) {

@@ -184,6 +184,7 @@ struct RootView: View {
     @ObservedObject var model: Model
     @ObservedObject private var lang = LangStore.shared   // 语言一变整个窗口重画
     @State private var showGuide = !UserDefaults.standard.bool(forKey: onboardedKey) && !headless
+    @State private var showRemote = false
     @State private var editingId: String?     // 正在原地改名的会话
     @State private var editText = ""
     @State private var deletingId: String?    // 正在原地确认删除的会话
@@ -213,6 +214,7 @@ struct RootView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .showGuide)) { _ in showGuide = true }
+        .sheet(isPresented: $showRemote) { RemoteView(hub: model.remote) { showRemote = false } }
     }
 
     // MARK: 一行会话：平时显示标题；改名时原地变输入框（回车保存、Esc 取消、点别处也保存）；删除时原地确认
@@ -268,6 +270,8 @@ struct RootView: View {
                     .buttonStyle(.borderless).help(tr("首页：环境检查、自检、切换语言", "Home: setup check, self-check, language"))
                 Button { model.board = "" } label: { Image(systemName: "square.grid.2x2") }
                     .buttonStyle(.borderless).help(tr("项目看板", "Project board"))
+                Button { showRemote = true } label: { RemoteIcon(hub: model.remote) }
+                    .buttonStyle(.borderless).help(tr("手机远程", "Phone remote"))
                 newMenu(folder: nil)
             }
             .padding(.horizontal, 10)

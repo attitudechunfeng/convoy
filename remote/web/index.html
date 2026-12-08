@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Convoy">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#faf9f5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#262624" media="(prefers-color-scheme: dark)">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self'; connect-src 'self'">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>Convoy</title>
+<style>
+:root {
+  --bg: #faf9f5; --fg: #1f1e1d; --muted: #6b6a66; --faint: #9a9893; --line: #e6e3da;
+  --bubble: #f0eee6; --card: #ffffff; --accent: #d97757; --ok: #3a9d5d; --warn: #d9822b;
+  --claude: #d97757; --codex: #1f1e1d; --antigravity: #4285f4;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #262624; --fg: #ece9e1; --muted: #a8a59c; --faint: #7d7a73; --line: #3a3936;
+    --bubble: #393937; --card: #30302e; --accent: #e08a6b; --codex: #f2f2f2; --antigravity: #8ab4f8;
+  }
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); overflow: hidden; }
+body { font: 15px/1.5 -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; position: fixed; inset: 0;
+       padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); display: flex; flex-direction: column; height: var(--vh, 100%); }
+.view { flex: 1; min-height: 0; display: none; flex-direction: column; }
+.view.on { display: flex; }
+button { font: inherit; color: inherit; }
+
+/* 顶部 */
+.top { display: flex; align-items: center; gap: 10px; padding: 10px 16px 8px; }
+.top h1 { font-size: 22px; margin: 0; flex: 1; }
+.net { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); display: inline-block; flex: none; }
+.dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); }
+.iconbtn { border: 0; background: var(--bubble); border-radius: 999px; padding: 6px 12px; font-size: 13px; }
+
+/* 会话列表 */
+#tabs { display: flex; gap: 6px; padding: 0 16px 8px; overflow-x: auto; scrollbar-width: none; }
+#tabs button { border: 1px solid var(--line); background: transparent; border-radius: 999px; padding: 4px 12px; font-size: 13px; white-space: nowrap; color: var(--muted); }
+#tabs button.on { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+#list { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 0 0 24px; }
+.sec { font-size: 12px; color: var(--faint); padding: 14px 18px 6px; }
+.row { display: flex; gap: 10px; padding: 11px 16px; border-bottom: 1px solid var(--line); align-items: flex-start; }
+.row:active { background: var(--bubble); }
+.row .k { width: 9px; height: 9px; border-radius: 50%; margin-top: 7px; flex: none; }
+.row .k.claude { background: var(--claude); } .row .k.codex { background: var(--codex); } .row .k.antigravity { background: var(--antigravity); }
+.row .k.run { animation: pulse 1.2s infinite; }
+@keyframes pulse { 50% { opacity: .3; } }
+.row .b { flex: 1; min-width: 0; }
+.row .t { font-size: 15.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .m { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tag { font-size: 11px; color: #fff; border-radius: 999px; padding: 1px 7px; margin-right: 6px; vertical-align: 1px; }
+.tag.wait { background: #d9534f; } .tag.unread { background: var(--accent); } .tag.run { background: var(--faint); }
+.emptyl { color: var(--faint); text-align: center; padding: 30vh 20px 0; }
+
+/* 聊天 */
+#chatv { position: relative; }
+#frame { flex: 1; border: 0; width: 100%; min-height: 0; background: var(--bg); }
+#back { position: absolute; left: 6px; top: 8px; z-index: 3; border: 0; background: transparent; font-size: 30px; line-height: 1; width: 38px; height: 38px; color: var(--accent); padding: 0 0 4px; }
+#banner { display: none; font-size: 12.5px; text-align: center; padding: 5px 10px; background: var(--bubble); color: var(--muted); }
+#banner.on { display: block; }
+
+/* 配对 */
+#pairv { padding: 24px 22px; gap: 14px; overflow-y: auto; }
+#pairv h2 { margin: 18px 0 0; font-size: 24px; }
+#pairv p { margin: 0; color: var(--muted); font-size: 14.5px; }
+#code { font: 600 26px ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 3px; text-transform: uppercase; text-align: center;
+        padding: 12px; border-radius: 14px; border: 1px solid var(--line); background: var(--card); color: var(--fg); width: 100%; }
+.primary { border: 0; border-radius: 14px; padding: 13px; font-size: 16px; font-weight: 600; background: var(--accent); color: #fff; width: 100%; }
+.primary:disabled { opacity: .5; }
+#pairmsg { min-height: 20px; font-size: 13.5px; color: var(--accent); }
+.steps { font-size: 14px; color: var(--muted); margin: 0; padding-left: 20px; }
+.steps li { margin: 4px 0; }
+
+/* 设置 */
+#setv { padding: 0 0 24px; overflow-y: auto; }
+.card { margin: 10px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.card .h { font-weight: 600; }
+.card p { margin: 0; font-size: 13.5px; color: var(--muted); }
+.card button { border: 1px solid var(--line); background: var(--bubble); border-radius: 10px; padding: 9px; font-size: 15px; }
+.card button.danger { color: #d9534f; }
+</style>
+</head>
+<body>
+<div id="banner"></div>
+
+<section class="view" id="pairv">
+  <h2>Convoy</h2>
+  <p id="pairIntro"></p>
+  <ol class="steps" id="pairSteps"></ol>
+  <input id="code" maxlength="9" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX">
+  <button class="primary" id="pairBtn"></button>
+  <div id="pairmsg"></div>
+</section>
+
+<section class="view" id="listv">
+  <div class="top">
+    <h1 id="macName">Convoy</h1>
+    <span class="net"><span class="dot" id="netDot"></span><span id="netText"></span></span>
+    <button class="iconbtn" id="setBtn">⋯</button>
+  </div>
+  <div id="tabs"></div>
+  <div id="list"></div>
+</section>
+
+<section class="view" id="chatv">
+  <button id="back" aria-label="back">‹</button>
+  <iframe id="frame" title="chat"></iframe>
+</section>
+
+<section class="view" id="setv">
+  <div class="top"><button class="iconbtn" id="setBack">‹</button><h1 id="setTitle"></h1></div>
+  <div class="card">
+    <div class="h" id="pushH"></div>
+    <p id="pushP"></p>
+    <button id="pushBtn"></button>
+    <button id="pushTest"></button>
+  </div>
+  <div class="card">
+    <div class="h" id="connH"></div>
+    <p id="connP"></p>
+  </div>
+  <div class="card">
+    <button class="danger" id="unpair"></button>
+  </div>
+</section>
+
+<script src="app.js"></script>
+</body>
+</html>

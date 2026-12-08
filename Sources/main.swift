@@ -83,6 +83,21 @@ if let i = args.firstIndex(of: "--test-sync"), args.count > i + 2 {
     NSApplication.shared.run()
 }
 
+// 演练：--test-remote <中继地址> <口令> <秒数> [配置文件]：不开窗口，连上中继、生成配对码写进日志，跑够秒数退出。
+// 用单独的配置文件（默认在临时目录），不动正式的手机远程设置
+if let i = args.firstIndex(of: "--test-remote"), args.count > i + 3 {
+    headless = true
+    remoteTestConfig = URL(fileURLWithPath: args.count > i + 4 ? args[i + 4] : NSTemporaryDirectory() + "convoy-remote-test.json")
+    let model = Model()
+    model.remote.update { $0.relay = args[i + 1]; $0.token = args[i + 2]; $0.enabled = true; $0.keepAwake = false }
+    var paired = false
+    Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
+        if model.remote.online && !paired { paired = true; model.remote.startPairing() }
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + (Double(args[i + 3]) ?? 60)) { exit(0) }
+    NSApplication.shared.run()
+}
+
 // 演练：--test-draft-chip <codex|claude> <目录> <回到的会话 id>：打开新会话页、读模型下拉、关掉，再切回原会话
 if let i = args.firstIndex(of: "--test-draft-chip"), args.count > i + 3 {
     Task { @MainActor in

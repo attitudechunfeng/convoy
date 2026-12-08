@@ -99,6 +99,13 @@ final class Model: ObservableObject {
     private var markedRead: [String: Date] = [:]
 
     /// 在 Convoy 里看了：替你在原应用里也标成已读（原应用标着未读时才做）
+    /// 在手机上看了：和在 Convoy 里看一样，记成已读
+    func remoteViewed(_ s: Session) {
+        markSeen(s)
+        explicitUnread.remove(s.id)
+        markReadNative(s)
+    }
+
     private func markReadNative(_ s: Session) {
         guard !demoMode, s.nativeUnread, !s.running else { return }
         let t = outputTime(s)
@@ -180,12 +187,14 @@ final class Model: ObservableObject {
     @Published var usage: [UsageApp] = []
     @Published var usageTime: Date?
     @Published var usageLoading = false
-    @Published var queue: [String: [Queued]] = [:] { didSet { saveQueue(); chat.pushQueue() } }
+    @Published var queue: [String: [Queued]] = [:] { didSet { saveQueue(); chat.pushQueue(); remote.chat.pushQueue() } }
     /// 刚发出去、还没看到它开始跑的会话：这段时间不发下一条，免得连发
     private var awaitingRun: [String: Date] = [:]
     private let queueURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("AgentDock/queue.json")
     let chat = ChatController()
+    /// 手机远程
+    let remote = RemoteHub()
     private let scanQueue = DispatchQueue(label: "agentdock.scan") // 串行：扫描里有缓存
 
     var selected: Session? { sessions.first { $0.id == selectedId } }
@@ -203,6 +212,8 @@ final class Model: ObservableObject {
 
     init() {
         chat.model = self
+        remote.model = self
+        remote.chat.model = self
         if demoMode { demoModelRef = self }
         boards.lookup = { [weak self] id in self?.sessions.first { $0.id == id } }
         boards.allSessions = { [weak self] in self?.sessions ?? [] }
@@ -251,6 +262,7 @@ final class Model: ObservableObject {
         }
         // Antigravity 的全局默认权限预设：启动时读一次；之后只会在 Antigravity 里改，所以每次你从它切走、它启动时再读
         refreshAgyPreset()
+        if !headless { remote.apply() }
         for name in [NSWorkspace.didDeactivateApplicationNotification, NSWorkspace.didLaunchApplicationNotification] {
             NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] n in
                 guard (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleURL?.path == antigravityAppPath else { return }
@@ -305,6 +317,7 @@ final class Model: ObservableObject {
                 }
                 if st != self.agents { self.agents = st }
                 self.chat.update(self.selected)
+                self.remote.sessionsChanged()
                 self.pump()
             }
         }
@@ -531,10 +544,22 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
         return p
     }()
 
-    override init() {
+    /// 手机远程用的那一份：不显示网页，推送经中继发给手机
+    private weak var remote: RemoteHub?
+    /// 正在看的会话
+    var currentId: String? { session?.id }
+
+    init(remote: RemoteHub? = nil) {
         let cfg = WKWebViewConfiguration()
         web = ClickThroughWebView(frame: .zero, configuration: cfg)
+        self.remote = remote
         super.init()
+        if remote != nil {
+            // 手机那边随时可能在，消息先存在中继里，连上再补发；只推最近 60 条，省流量
+            ready = true
+            limit = 60
+            return
+        }
         cfg.userContentController.add(self, name: "ad")
         cfg.userContentController.addUserScript(WKUserScript(source: Self.pagePrelude, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         // 切换语言：换掉注入的语言、重新加载聊天页（加载完会把当前会话再推一遍）
@@ -566,7 +591,7 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
 
     /// 把现在的系统时区发给页面，页面原地换掉时区、重画时间
     private func pushTimezone() {
-        js("AD.setTimezone(\(jsonString([appZone.identifier])))")
+        call("setTimezone", jsonString([appZone.identifier]))
     }
 
     // MARK: 文件变动通知：盯住正在看的这条会话的记录文件和还在跑的后台任务输出文件
@@ -605,7 +630,7 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
         guard s != nil || draft == nil else { return }
         session = s
         draft = nil
-        lastSig = ""; lastSent = 0; taskFiles = []; limit = 150; agySteps = 0; lastLive = ""; approval = nil; lastApproval = ""; ask = nil
+        lastSig = ""; lastSent = 0; taskFiles = []; limit = remote == nil ? 150 : 60; agySteps = 0; lastLive = ""; approval = nil; lastApproval = ""; ask = nil
         lastHeader = ""
         lastState = s.map { "\($0.running)\($0.waiting)\($0.asking)" } ?? ""
         pushHeader()
@@ -678,13 +703,13 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
                                           "approve": $0.labels.map { L.item($0, L.approve) || $0.hasPrefix("批准") }]) } ?? "null"
         guard payload != lastApproval else { return }
         lastApproval = payload
-        js("AD.approval(\(payload))")
+        call("approval", payload)
     }
 
     private func pollLive() {
         guard ready, !liveBusy, let s = session, s.kind == .antigravity else { return }
         guard s.running else {
-            if !lastLive.isEmpty { lastLive = ""; js("AD.live(null)") }
+            if !lastLive.isEmpty { lastLive = ""; call("live", "null") }
             return
         }
         liveBusy = true
@@ -706,7 +731,7 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
             let payload = text.isEmpty && thinking.isEmpty ? "null" : jsonString(["text": text, "thinking": thinking])
             guard payload != lastLive else { return }
             lastLive = payload
-            js("AD.live(\(payload))")
+            call("live", payload)
         }
     }
 
@@ -751,9 +776,11 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
         }
     }
 
-    private func js(_ code: String) {
+    /// 调页面上的 AD.fn(args…)；args 是 JSON 字面量。手机远程时改为经中继发给手机
+    private func call(_ fn: String, _ args: String...) {
         guard ready else { return }
-        web.evaluateJavaScript(code)
+        if let r = remote { r.send(fn: fn, args: args, sid: session?.id); return }
+        web.evaluateJavaScript("AD.\(fn)(\(args.joined(separator: ",")))")
     }
 
     private func encode(_ v: some Encodable) -> String {
@@ -794,13 +821,13 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
         guard j != lastHeader else { return }
         lastHeader = j
         defer { pushQueue() }
-        js("AD.setSession(\(j))")
+        call("setSession", j)
     }
 
     /// 当前会话的排队消息推给页面
     func pushQueue() {
         let items = session.flatMap { model?.queue[$0.id] } ?? []
-        js("AD.setQueue(\(encode(items.map { ["id": $0.id, "text": $0.text, "sending": $0.sending ? "1" : ""] })))")
+        call("setQueue", encode(items.map { ["id": $0.id, "text": $0.text, "sending": $0.sending ? "1" : ""] }))
     }
 
     private func reload() {
@@ -814,9 +841,16 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
         lastSig = sig
         reading = true
         let limit = self.limit
+        let phone = remote != nil
         queue.async {
             let full = readDetail(s)
-            var shown = Detail(items: Array(full.items.suffix(limit)), tasks: full.tasks, suggestion: full.suggestion,
+            var items = Array(full.items.suffix(limit))
+            // 手机上工具的输入输出只留开头一段，省流量
+            if phone {
+                func cut(_ t: String) -> String { t.count > 3000 ? String(t.prefix(3000)) + "\n…" : t }
+                items = items.map { var it = $0; it.input = cut(it.input); it.output = cut(it.output); return it }
+            }
+            var shown = Detail(items: items, tasks: full.tasks, suggestion: full.suggestion,
                                plan: full.plan, model: full.model, hidden: max(0, full.items.count - limit))
             shown.steps = full.steps
             shown.ask = full.ask
@@ -832,25 +866,33 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
                 self.ask = full.ask
                 if h != self.lastSent {
                     self.lastSent = h
-                    self.js("AD.setDetail(\(j))")
+                    self.call("setDetail", j)
                 }
                 if let f = self.pendingFocus {
                     self.pendingFocus = nil
-                    self.js("AD.focus(\(self.jsonString([f])))")
+                    self.call("focus", self.jsonString([f]))
                 }
             }
         }
     }
 
     private func reply(_ fn: String, _ payload: [String: Any]) {
-        js("AD.\(fn)(\(jsonString(payload)))")
+        call(fn, jsonString(payload))
     }
 
     // MARK: 页面发来的消息
 
     func userContentController(_ uc: WKUserContentController, didReceive msg: WKScriptMessage) {
         // 页面发来的消息：格式不对就当没收到，不让它把应用带崩
-        guard let body = msg.body as? [String: Any], let type = body["type"] as? String else { return }
+        guard let body = msg.body as? [String: Any] else { return }
+        receive(body)
+    }
+
+    /// 页面（或经中继来自手机）发来的操作
+    func receive(_ body: [String: Any]) {
+        guard let type = body["type"] as? String else { return }
+        // 手机上：复制在手机自己做；没有选文件面板；“在应用中打开”没有意义
+        if remote != nil, ["open", "copy", "pick"].contains(type) { return }
         if type == "ready" {
             ready = true
             lastHeader = ""
@@ -888,7 +930,7 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
             let panel = openPanel
             guard let win = web.window else { return }
             panel.beginSheetModal(for: win) { r in
-                self.js("AD.pickDone()")
+                self.call("pickDone")
                 guard r == .OK else { return }
                 self.reply("attached", ["files": panel.urls.map { ["path": $0.path, "name": $0.lastPathComponent] }])
             }
@@ -1048,8 +1090,8 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
             self.queue.async {
                 let hit = readTranscript(s).suffix(30).contains { $0.kind == "user" && $0.text.filter { !$0.isWhitespace }.contains(key) }
                 DispatchQueue.main.async {
-                    if !hit { self.js("AD.notice('" + tr("10 秒内没在这条会话的记录里看到刚发的消息，可能发到了 \(s.app) 的别的会话，请去应用里确认",
-                                                    "The message didn’t show up in this session within 10 seconds. It may have gone to another \(s.app) session. Please check in the app.") + "')") }
+                    if !hit { self.call("notice", self.encode(tr("10 秒内没在这条会话的记录里看到刚发的消息，可能发到了 \(s.app) 的别的会话，请去应用里确认",
+                                                         "The message didn’t show up in this session within 10 seconds. It may have gone to another \(s.app) session. Please check in the app."))) }
                 }
             }
         }
