@@ -241,6 +241,49 @@ Claude 用 AskUserQuestion 向你提问时（原应用里是一张带选项的�
 - 完整步骤只解析记录末尾 6MB。更早的部分靠“历史骨架”补齐：整份记录里只挑提问、回复，Codex 再加每轮用时，第一次扫一遍并缓存，之后只读新追加的部分。192MB 的 Codex 记录首次约 0.6 秒，之后约 0.25 秒。
 - 选文件面板挂在窗口上、不阻塞；系统选文件服务第一次打开会慢一点，所以 📎 点下后立刻变成「…」，面板出来后恢复。Antigravity 的命令行调用和复制附件都在后台线程。
 
+## 手机远程
+
+在 iPhone 上看会话、回复、批准、停止，并收到通知。Mac 和手机都只连一台中继，不用 UDP，也不需要点对点直连。
+
+**结构**
+
+- **Mac**（`Remote.swift`）：`RelayLink` 主动连中继，一条 SSE 长连接收、`POST /api/send` 发，不开端口。断线后按指数退避重连（1 秒起，最多 20 秒），睡醒时立刻重连；40 秒没收到任何东西（中继每 15 秒发一次心跳）就当连接断了。发件箱里带 `k` 的消息（状态快照）只留最新一条；正在发的那一批失败了原样重发，保证顺序。
+- **手机正在看的会话**：`RemoteHub.chat` 是另一份 `ChatController(remote:)`，不显示网页，`call(fn, args)` 改为经中继推给手机。发消息、批准、回答、停止、切模型都走和桌面端同一套处理（`receive(_:)`）。手机上只推最近 60 条，工具的输入输出只留前 3000 字。
+- **手机**（`remote/web`）：添加到主屏幕的网页应用。`index.html` + `app.js` 负责配对、会话列表、设置；对话页直接用 `Resources/chat.html`，放在 iframe 里，页面发现自己在框架里时（`REMOTE`），把消息交给外层 `convoyPost` 转发，复制和选图片在手机上自己做，照片先缩到长边 1600 像素。`sw.js` 收推送、点通知打开会话，页面文件网络优先、断网时用缓存。
+- **中继**（`remote/relay/relay.py`）：只用 Python 标准库。每台 Mac 一个房间，每个方向一个收件箱，消息带序号，重连时按 `Last-Event-ID` 补发；带 `k` 的只留最新一条，每个收件箱最多 4000 条、8 MB、48 小时。中继重启后序号从头来（`epoch` 变了），客户端会全部重收。证书文件变了自动换上，不用重启。
+
+**加密**：配对时 Mac 把 32 字节密钥交给手机，之后所有消息都是 AES-256-GCM，格式 `base64(nonce | 密文 | tag)`，明文第一个字节标记有没有用 raw deflate 压缩。房间号是 `sha256("convoy-room:" + 密钥)` 的前 32 位十六进制，中继只看到房间号和密文。
+
+**配对**：Mac 生成 8 位配对码（去掉 0 O 1 I L），用 PBKDF2-SHA256（10 万轮）从配对码派生出一把密钥，把「端到端密钥 + 中继口令」加密后放到中继的 `sha256("convoy-slot:" + 配对码)` 位置，10 分钟内手机凭配对码取一次就删。配好后手机长期有效；「换新密钥」会让所有手机失效。
+
+**通知**：Mac 自己按 RFC 8291（aes128gcm）加密、RFC 8292（VAPID，ES256）签名，直接发给手机登记的苹果推送地址（`WebPush.swift`），中继看不到通知内容。一轮结束（在跑 → 停下）、开始等你批准或回答时推；手机正开着这条会话就不推。Antigravity 的批准请求不在会话列表里，开着远程时每 4 秒问一次在跑的 Antigravity 会话。苹果返回 404 / 410 时删掉这个订阅。
+
+**按人授权**：中继启动时给的 `--token` 是主人口令。主人在 Convoy 的手机远程面板里（`GET /api/whoami` 认出是主人才显示）管理「授权的人」，名单存在服务器 `/var/lib/convoy-relay/people.json`：
+
+- 每人一个 `cv-` 开头的邀请码，长期有效、可以反复用，主人随时能再看。
+- Mac 的每个请求都带 `d`（`sha256("convoy-device:" + 硬件 UUID)` 的前 32 位）和 `dev`（电脑名）。邀请码第一次被 Mac 用时绑定这个硬件标识，之后别的 Mac 用会得到 403 `bound to another mac`；手机只要有效邀请码。主人可以「解除绑定」让它换一台，「收回」会让这个人连着的房间马上收到 `revoked` 并断开。
+- 同一个房间同一时间只认最新的一条 Mac 连接，旧的收到 `replaced` 后断开，所以整套配置拷到第二台 Mac 也没法两台同时用；每台 Mac 最多同时连 5 部手机。
+- Mac 收到 `revoked`、`replaced` 或 403 时停止重连，在面板里说明原因，改了设置再连。
+- Convoy 是开源的，改代码可以伪造硬件标识；这里能保证的是一个授权同一时间只有一台 Mac 能用。
+
+**部署**：`remote/deploy.sh root@服务器 [端口，默认 8443]`。它把中继、手机网页（`remote/web` 加上 `chat.html`、`marked.umd.js`、`markdown.js`）打包传到 `/opt/convoy-relay`，第一次部署时生成主人口令（`/etc/convoy-relay/token`），装成 systemd 服务 `convoy-relay`，开着 ufw 时放行这个端口。设 `CONVOY_LE_AGREE=1`（同意 Let's Encrypt 订户协议）时，用 `acme_ip.py` 给服务器 IP 申请 Let's Encrypt 短期证书（IP 证书只有 6 天有效的），加定时任务 `convoy-relay-cert.timer` 每 12 小时检查、剩不到 3 天就续；验证用 http-01，要用到 80 端口，开着 ufw 时只在验证那几秒临时放行。`acme_ip.py --staging` 走 Let's Encrypt 的测试环境，用来演练。重新部署会保留口令和授权名单。改了 `chat.html` 也要重新部署，手机才用得上。
+
+**本机设置**：`~/Library/Application Support/AgentDock/remote.json`（只有自己可读）：中继地址、口令或邀请码、端到端密钥、推送签名私钥、已登记的通知。不进仓库。
+
+**调试**：
+
+```bash
+python3 remote/relay/relay.py --port 18443 --token 至少十六个字符的口令 --web <放好网页文件的目录>
+```
+
+```bash
+build/Convoy.app/Contents/MacOS/Convoy --test-remote http://localhost:18443 <口令或邀请码> 600 /tmp/remote-test.json
+```
+
+- 本机调试时中继可以不开 TLS，Convoy 只对 `localhost` 允许 http。手机网页在 `http://localhost` 也算安全上下文，可以用浏览器当手机试。
+- `--test-remote`：不开窗口，用单独的配置文件连中继，连上后生成配对码写进日志，跑够秒数退出；不动正式设置。
+- 日志里 `remote:` 开头的是手机远程：连上、断开、被拒绝的原因、手机发来的操作类型（不记内容）。中继的日志用 `journalctl -u convoy-relay` 看。
+
 ## 数据来源
 
 - **Codex**
@@ -311,5 +354,12 @@ open -n -g build/Convoy.app --args --test-unread
 | `Sources/Onboarding.swift` | 首次启动引导 |
 | `Sources/Board.swift` | 项目看板：归类、增量汇总、调用汇总 agent、写项目文件 |
 | `Sources/BoardUI.swift` | 看板总览和单个项目的看板 |
-| `Resources/chat.html` | 详情页 |
+| `Sources/Remote.swift` | 手机远程：连中继、加密、配对、通知、按人授权 |
+| `Sources/RemoteUI.swift` | 手机远程面板、授权的人 |
+| `Sources/WebPush.swift` | 网页推送：RFC 8291 加密、VAPID 签名 |
+| `Resources/chat.html` | 详情页（手机远程也用它） |
+| `remote/relay/relay.py` | 中继 |
+| `remote/relay/acme_ip.py` | 给服务器 IP 申请、续期 Let's Encrypt 证书 |
+| `remote/web/` | 手机网页应用 |
+| `remote/deploy.sh` | 部署中继 |
 | `Resources/marked.umd.js` | marked v17.0.5，MIT 许可，见 `marked-LICENSE.md` |

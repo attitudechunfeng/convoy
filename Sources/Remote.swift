@@ -1,6 +1,7 @@
 import Cocoa
 import CryptoKit
 import CommonCrypto
+import IOKit
 import IOKit.pwr_mgt
 import SQLite3
 
@@ -76,10 +77,30 @@ func pbkdf2(_ password: String, salt: String, rounds: UInt32, bytes: Int = 32) -
     return out
 }
 
+/// 这台 Mac 的硬件标识：硬件 UUID 的哈希（中继只看到哈希）。邀请码第一次使用时绑定它，之后只有这台 Mac 能用
+let macDeviceId: String = {
+    let svc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"))
+    defer { IOObjectRelease(svc) }
+    let uuid = (IORegistryEntryCreateCFProperty(svc, kIOPlatformUUIDKey as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? String) ?? ""
+    return String(sha256hex("convoy-device:" + uuid).prefix(32))
+}()
+
+/// 中继上授权的一个人（只有中继主人看得到）
+struct RelayPerson: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let code: String        // 邀请码：长期有效，可以反复用
+    let bound: Bool         // 已经绑定到一台 Mac
+    let device: String      // 绑定的那台 Mac 的名字
+    let online: Bool
+    let lastSeen: Date?
+}
+
 // MARK: 和中继的连接
 
 final class RelayLink: NSObject, URLSessionDataDelegate {
-    enum State: Equatable { case connecting, online, failed(String) }
+    /// halted：被中继明确拒绝（授权收回、绑定在别的 Mac、被另一处顶掉），不再自动重连，改了设置再试
+    enum State: Equatable { case connecting, online, failed(String), halted(String) }
 
     var onMessage: ((String) -> Void)?
     var onState: ((State) -> Void)?
@@ -116,7 +137,8 @@ final class RelayLink: NSObject, URLSessionDataDelegate {
 
     private func url(_ path: String, _ q: [String: String]) -> URL {
         var c = URLComponents(url: base.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
-        c.queryItems = (q.merging(["room": room, "role": "mac", "t": token]) { a, _ in a }).map { URLQueryItem(name: $0.key, value: $0.value) }
+        let mine = ["room": room, "role": "mac", "t": token, "d": macDeviceId, "dev": Host.current().localizedName ?? "Mac"]
+        c.queryItems = (q.merging(mine) { a, _ in a }).map { URLQueryItem(name: $0.key, value: $0.value) }
         return c.url!
     }
 
@@ -152,6 +174,26 @@ final class RelayLink: NSObject, URLSessionDataDelegate {
         task?.resume()
     }
 
+    /// 中继明确拒绝：不再重连
+    private func halt(_ why: String) {
+        guard !stopped else { return }
+        stopped = true
+        gen += 1
+        task?.cancel(); task = nil
+        onState?(.halted(why))
+    }
+
+    /// 403：问一下中继这个口令还认不认，分清是“授权没了”还是“绑定在别的 Mac 上”
+    private func refused() {
+        Task { @MainActor in
+            let known = (try? await request("GET", "api/whoami", nil)) != nil
+            halt(known ? tr("这个邀请码已经绑定在另一台 Mac 上。要换电脑，请中继主人在他的 Convoy 里解除绑定",
+                            "This invite code is bound to another Mac. To switch computers, ask the relay owner to unbind it in their Convoy.")
+                       : tr("中继不认这个口令或邀请码：可能填错了，或者授权已被收回",
+                            "The relay doesn’t accept this token or invite code: it may be wrong, or access was revoked."))
+        }
+    }
+
     private func reconnectLater(_ why: String) {
         guard !stopped else { return }
         onState?(.failed(why))
@@ -173,8 +215,14 @@ final class RelayLink: NSObject, URLSessionDataDelegate {
             onState?(.online)
             completionHandler(.allow)
         } else {
-            completionHandler(.cancel)
-            reconnectLater(code == 403 ? tr("中继拒绝了：口令不对", "Relay refused: wrong token") : tr("中继返回 \(code)", "Relay returned \(code)"))
+            if code == 403 {
+                gen += 1            // 这条连接接下来的“已取消”不算断线，不去重连
+                completionHandler(.cancel)
+                refused()
+            } else {
+                completionHandler(.cancel)
+                reconnectLater(tr("中继返回 \(code)", "Relay returned \(code)"))
+            }
         }
     }
 
@@ -197,6 +245,12 @@ final class RelayLink: NSObject, URLSessionDataDelegate {
                 }
             }
             if event == "ping" { continue }
+            if event == "revoked" {
+                halt(tr("中继主人收回了这台电脑的授权", "The relay owner revoked this Mac’s access")); return
+            }
+            if event == "replaced" {
+                halt(tr("同一个授权在另一处连上了，这台已断开", "The same access was used from somewhere else, so this Mac was disconnected")); return
+            }
             if event == "presence" {
                 let peer = (try? JSONSerialization.jsonObject(with: Data(lines.joined().utf8)) as? [String: Any])?["peer"] as? Bool ?? false
                 onPeer?(peer)
@@ -240,7 +294,9 @@ final class RelayLink: NSObject, URLSessionDataDelegate {
             DispatchQueue.main.async {
                 guard let self, !self.stopped else { return }
                 _ = g
-                let ok = err == nil && (resp as? HTTPURLResponse)?.statusCode == 200
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                let ok = err == nil && code == 200
+                if code == 403 { self.inflight = 0; self.refused(); return }
                 if ok {
                     self.outbox.removeFirst(min(self.inflight, self.outbox.count))
                     self.retryAt = .distantPast
@@ -261,8 +317,24 @@ final class RelayLink: NSObject, URLSessionDataDelegate {
         let (_, resp) = try await session.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 200 else {
-            throw SendError(message: code == 403 ? tr("中继拒绝了：口令不对", "Relay refused: wrong token") : tr("中继返回 \(code)", "Relay returned \(code)"))
+            throw SendError(message: code == 403 ? tr("中继拒绝了：口令或邀请码不对，或者绑定在别的 Mac 上", "Relay refused: wrong token or invite code, or it’s bound to another Mac")
+                                                 : tr("中继返回 \(code)", "Relay returned \(code)"))
         }
+    }
+
+    /// 普通请求（查身份、管理授权的人）：不是 200 就报错
+    func request(_ method: String, _ path: String, _ body: [String: Any]?) async throws -> [String: Any] {
+        var req = URLRequest(url: url(path, [:]), timeoutInterval: 20)
+        req.httpMethod = method
+        if let body {
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        let (data, resp) = try await session.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        let o = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        guard code == 200 else { throw SendError(message: tr("中继返回 \(code)", "Relay returned \(code)") + ((o["error"] as? String).map { "：\($0)" } ?? "")) }
+        return o
     }
 }
 
@@ -283,6 +355,10 @@ final class RemoteHub: ObservableObject {
     @Published private(set) var peer = false       // 手机在线
     @Published private(set) var pairing: (code: String, expires: Date)?
     @Published var error: String?
+    /// 这台 Mac 用的是中继主人的口令：可以管理授权的人
+    @Published private(set) var isOwner = false
+    @Published private(set) var people: [RelayPerson] = []
+    @Published private(set) var peopleBusy = false
 
     /// 手机正在看的会话：一个不显示在窗口里的聊天控制器，推给手机而不是网页视图
     private(set) lazy var chat = ChatController(remote: self)
@@ -341,7 +417,13 @@ final class RemoteHub: ObservableObject {
             guard let self else { return }
             switch st {
             case .connecting: self.state = tr("正在连接中继…", "Connecting to relay…")
-            case .online: self.online = true; self.state = tr("已连上中继", "Connected to relay"); self.error = nil; log("remote: relay connected")
+            case .online:
+                self.online = true; self.state = tr("已连上中继", "Connected to relay"); self.error = nil; log("remote: relay connected")
+                self.checkOwner()
+            case .halted(let why):
+                log("remote: relay refused: \(why)")
+                self.online = false; self.peer = false; self.isOwner = false; self.people = []
+                self.state = tr("已停止连接", "Stopped"); self.error = why
             case .failed(let why): log("remote: relay lost: \(why)"); self.online = false; self.peer = false; self.state = tr("连接断了，稍后重试", "Disconnected, retrying"); self.error = why
             }
         }
@@ -352,6 +434,58 @@ final class RemoteHub: ObservableObject {
         agyTimer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in self?.pollAgyApprovals() }
         updateAwake()
         pushSessions(force: true)
+    }
+
+    // MARK: 授权的人（只有中继主人能管）
+
+    private func checkOwner() {
+        guard let link else { return }
+        Task { @MainActor in
+            let me = try? await link.request("GET", "api/whoami", nil)
+            isOwner = me?["owner"] as? Bool ?? false
+            if isOwner { refreshPeople() } else { people = [] }
+        }
+    }
+
+    func refreshPeople() {
+        guard let link, isOwner else { return }
+        Task { @MainActor in
+            guard let o = try? await link.request("GET", "api/people", nil), let list = o["people"] as? [[String: Any]] else { return }
+            people = list.map {
+                let seen = ($0["lastSeen"] as? Double) ?? 0
+                return RelayPerson(id: $0["id"] as? String ?? "", name: $0["name"] as? String ?? "", code: $0["code"] as? String ?? "",
+                                   bound: $0["bound"] as? Bool ?? false, device: $0["device"] as? String ?? "",
+                                   online: $0["online"] as? Bool ?? false, lastSeen: seen > 0 ? Date(timeIntervalSince1970: seen) : nil)
+            }
+        }
+    }
+
+    /// 邀请一个人：生成他专用的邀请码（长期有效，第一次用时绑定他那台 Mac）
+    func invite(_ name: String) {
+        managePeople("api/people/invite", ["name": name])
+    }
+
+    /// 解除绑定：这个人要换一台 Mac 时用
+    func unbind(_ id: String) { managePeople("api/people/unbind", ["id": id]) }
+
+    /// 收回授权：他的 Mac 和手机马上断开，邀请码作废
+    func removePerson(_ id: String) { managePeople("api/people/remove", ["id": id]) }
+
+    private func managePeople(_ path: String, _ body: [String: Any]) {
+        guard let link, isOwner else { return }
+        peopleBusy = true
+        Task { @MainActor in
+            defer { peopleBusy = false }
+            do {
+                _ = try await link.request("POST", path, body)
+                error = nil
+            } catch let e as SendError {
+                error = e.message
+            } catch {
+                self.error = error.localizedDescription
+            }
+            refreshPeople()
+        }
     }
 
     private func ensureKeys() {

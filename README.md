@@ -56,8 +56,11 @@ Send messages, answer an agent's multiple-choice questions, approve actions, and
 **🎯 Project board: parallel agents, one clear focus**
 Sessions are grouped into projects automatically. After each reply, Convoy summarizes the overall goal, the progress of each workstream, decisions waiting on you, and approaches proven to work or not. You set the goals and workstreams; the model only updates progress, and suggests changes for you to accept. You can also have the board fed into your sessions automatically, so agents align with the goal before they start.
 
+**📱 Manage it from your phone (early access)**
+Read, reply, approve, and stop sessions from your iPhone, with notifications when a task finishes or needs your approval. It runs over plain HTTPS, with no UDP or peer-to-peer connections, so it stays up behind proxies and office networks; it resumes after drops without losing messages. Everything is end-to-end encrypted, so the relay server can't read it. See [Phone remote](#phone-remote-early-access) below.
+
 **🔒 Leaves your tools alone, keeps your data on your Mac**
-Convoy reads the session records the apps already keep on your Mac, and acts through macOS Accessibility and the apps' own local interfaces. No account, no server, nothing uploaded.
+Convoy reads the session records the apps already keep on your Mac, and acts through macOS Accessibility and the apps' own local interfaces. No account, and by default nothing goes online. Only when you turn on phone remote does content leave your Mac, end-to-end encrypted, through a relay to your phone.
 
 **⚡️ Lightweight**
 It only refreshes when something changes, using under 1% CPU in the background. Closing the window keeps it syncing in the background.
@@ -69,6 +72,7 @@ It only refreshes when something changes, using under 1% CPU in the background. 
 | An agent asks you to pick an option | Keep watching that app | Shown as a card, one click |
 | Remembering where each project stands | Scroll back, rely on memory | The project board sums it up |
 | Giving a new session the background | Explain it all again | The board is passed in automatically |
+| An agent needs approval while you're out | You find out back at your desk | Your phone buzzes; approve right there |
 
 **Compared with other multi-agent tools**, Convoy doesn't set up a separate environment:
 
@@ -86,6 +90,35 @@ It only refreshes when something changes, using under 1% CPU in the background. 
 Each project gets one page. At the top are the overall goal and current status, then **things that need you** (decisions waiting on you and the model's suggestions). Below that, each workstream has a card whose colored bar shows its state (in progress, blocked, waiting on you, done). Expand a card to see its verified findings (with evidence), next steps, and history. Everything is editable; after editing, click "Refresh with my N edits" and the model reorganizes the board your way.
 
 ![Board overview](docs/images/en/board.png)
+
+## Phone remote (early access)
+
+Use Convoy on your iPhone: the session list, full conversations, sending messages, answering questions, approving actions, and stopping tasks. You get a notification when a task finishes or is waiting for your approval or answer; tap it to open that session.
+
+**How it differs from the apps' own phone remotes**: your Mac and phone each connect only to one relay server over a plain HTTPS connection. No UDP and no peer-to-peer link, so it rarely drops behind proxies or office networks. After a network hiccup or coming back from the background, it picks up exactly where it left off and nothing you sent is lost. One phone app covers Claude, Codex, and Antigravity sessions together.
+
+**Request access**: email **attitudechunfeng@gmail.com** with a line about who you are and how you'd use it. Once approved, you'll get a relay address and an invite code.
+
+**Getting started** (Convoy 1.4 or later):
+
+1. In Convoy, click the **phone icon** at the top of the sidebar, enter the relay address and invite code, and turn on phone remote.
+2. Click "Get pairing code". Scan the QR code with the iPhone camera, open it in Safari, tap Share → "Add to Home Screen", then open Convoy from the Home Screen and enter the pairing code.
+3. On the phone, tap ⋯ at the top right → "Turn on notifications". Notifications need iOS 16.4 or later.
+
+**Security and access**
+
+- Session content is encrypted with a key only your Mac and phone know (AES-256-GCM); the relay only passes ciphertext along. Notifications go straight from your Mac to Apple's push service.
+- An invite code is for one person: it never expires and can be reused, but it binds to the first Mac that uses it and won't work on any other. If you switch computers, contact me to unbind it.
+- A pairing code is valid for 10 minutes and works once; a paired phone stays paired. To cut off every phone, click "New key" on your Mac.
+- Your Mac needs to be on with Convoy running. While phone remote is on, Convoy can keep the Mac from idle sleep (closing the lid still sleeps).
+
+**Or run your own relay**: all you need is a server reachable from the internet (Debian or Ubuntu, with root and python3). No domain required:
+
+```bash
+CONVOY_LE_AGREE=1 remote/deploy.sh root@your-server
+```
+
+It installs the relay as a service, gets a Let's Encrypt certificate for the server's IP and renews it automatically (setting `CONVOY_LE_AGREE=1` means you accept the Let's Encrypt Subscriber Agreement), then prints the address and token to enter in Convoy. The Convoy connected with that token owns the relay and can issue invite codes, unbind Macs, and revoke access from the phone remote panel. Details are in the [developer notes](docs/DEVELOPMENT.md) (in Chinese).
 
 ## Install
 
@@ -110,7 +143,7 @@ You need at least one of [Claude desktop](https://claude.ai/download), the Codex
 Reading and replying to sessions costs nothing extra. Project board summaries call the Claude Code, Codex, or Gemini on your Mac (you choose which), using your own account's quota. This is off by default and only starts when you turn it on.
 
 **Is my data safe?**
-Everything stays on your Mac. Convoy has no server and uploads nothing. Its own data lives in `~/Library/Application Support/AgentDock` and `~/.agentdock` (folder names kept from its former name, AgentDock).
+By default everything stays on your Mac and Convoy uploads nothing. Only when you turn on phone remote does session content go through a relay to your phone, end-to-end encrypted, so the relay (including the one I run) only sees ciphertext. Convoy's own data lives in `~/Library/Application Support/AgentDock` and `~/.agentdock` (folder names kept from its former name, AgentDock).
 
 **Why does it need Accessibility permission?**
 The apps don't offer an interface for things like sending a message, so Convoy clicks their interface for you in the background. Reading sessions doesn't need this permission.

@@ -36,8 +36,8 @@ struct RemoteView: View {
                     TextField("https://1.2.3.4:8443", text: $relay).textFieldStyle(.roundedBorder)
                 }
                 GridRow {
-                    Text(tr("中继口令", "Relay token"))
-                    SecureField(tr("部署中继时生成的口令", "The token generated when deploying the relay"), text: $token).textFieldStyle(.roundedBorder)
+                    Text(tr("口令或邀请码", "Token or invite"))
+                    SecureField(tr("中继主人给你的邀请码，或部署中继时生成的口令", "An invite code from the relay owner, or the token from deploying the relay"), text: $token).textFieldStyle(.roundedBorder)
                 }
             }
             HStack {
@@ -75,6 +75,11 @@ struct RemoteView: View {
                     Spacer()
                     Button(tr("生成配对码", "Get pairing code")) { hub.startPairing() }.disabled(!hub.online)
                 }
+            }
+
+            if hub.isOwner {
+                Divider()
+                PeopleSection(hub: hub)
             }
 
             HStack {
@@ -141,5 +146,116 @@ struct RemoteView: View {
         let img = NSImage(size: rep.size)
         img.addRepresentation(rep)
         return img
+    }
+}
+
+/// 中继主人管理授权的人：每人一个邀请码，长期有效；第一次用时绑定他那台 Mac
+struct PeopleSection: View {
+    @ObservedObject var hub: RemoteHub
+    @State private var name = ""
+    @State private var removing: RelayPerson?
+    @State private var shown = Set<String>()
+    @State private var copied: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(tr("授权的人", "People with access")).font(.body.weight(.medium))
+                Text(tr("你是这个中继的主人", "You own this relay")).font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                if hub.peopleBusy { ProgressView().controlSize(.small) }
+                Button { hub.refreshPeople() } label: { Image(systemName: "arrow.clockwise") }
+                    .buttonStyle(.borderless).help(tr("刷新", "Refresh"))
+            }
+            Text(tr("每人一个邀请码，长期有效、可以反复用，但第一次用时会绑定他那台 Mac，拿到别的 Mac 上用不了。他换电脑时点「解除绑定」；不再给他用就点「收回」，他的 Mac 和手机会马上断开。",
+                    "Each person gets one invite code. It never expires and can be reused, but it binds to the first Mac that uses it and won’t work on any other. Click “Unbind” when they switch computers, or “Revoke” to cut off their Mac and phones immediately."))
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if hub.people.isEmpty {
+                Text(tr("还没有授权别人", "No one else has access yet")).font(.caption).foregroundStyle(.tertiary)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) { ForEach(hub.people) { row($0) } }
+                }
+                .frame(maxHeight: 220)
+            }
+            HStack {
+                TextField(tr("对方的名字，例如 小王", "Their name, e.g. Alex"), text: $name)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(create)
+                Button(tr("生成邀请码", "Create invite code"), action: create).disabled(trimmed.isEmpty || hub.peopleBusy)
+            }
+        }
+        .onAppear { hub.refreshPeople() }
+        .alert(tr("收回「\(removing?.name ?? "")」的授权？", "Revoke access for “\(removing?.name ?? "")”?"), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
+            Button(tr("收回", "Revoke"), role: .destructive) { if let p = removing { hub.removePerson(p.id) }; removing = nil }
+            Button(tr("取消", "Cancel"), role: .cancel) { removing = nil }
+        } message: {
+            Text(tr("他的 Mac 和手机会马上断开，邀请码作废。以后要再给他用，得重新生成一个邀请码。",
+                    "Their Mac and phones disconnect right away and the invite code stops working. To give access again later, create a new invite code."))
+        }
+    }
+
+    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func create() {
+        guard !trimmed.isEmpty else { return }
+        hub.invite(trimmed)
+        name = ""
+    }
+
+    private func row(_ p: RelayPerson) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Circle().fill(p.online ? Color.green : Color.secondary.opacity(0.35)).frame(width: 7, height: 7).padding(.top, 6)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(p.name).font(.callout.weight(.medium))
+                Text(status(p)).font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Text(shown.contains(p.id) ? p.code : String(p.code.prefix(5)) + "••••••••")
+                        .font(.caption.monospaced()).textSelection(.enabled)
+                    Button(shown.contains(p.id) ? tr("隐藏", "Hide") : tr("显示", "Show")) {
+                        if shown.contains(p.id) { shown.remove(p.id) } else { shown.insert(p.id) }
+                    }
+                    Button(copied == p.id ? tr("已复制", "Copied") : tr("复制邀请", "Copy invite")) { copyInvite(p) }
+                }
+                .buttonStyle(.borderless).font(.caption)
+            }
+            Spacer(minLength: 4)
+            if p.bound {
+                Button(tr("解除绑定", "Unbind")) { hub.unbind(p.id) }.controlSize(.small)
+                    .help(tr("让这个邀请码换绑到他的新电脑：下次哪台 Mac 先用就绑哪台", "Let the code move to their new computer: it binds to the next Mac that uses it"))
+            }
+            Button(tr("收回", "Revoke")) { removing = p }.controlSize(.small)
+        }
+    }
+
+    private func status(_ p: RelayPerson) -> String {
+        guard p.bound else { return tr("还没在 Mac 上用过", "Not used on a Mac yet") }
+        var s = tr("绑定在：", "Bound to: ") + (p.device.isEmpty ? "Mac" : p.device)
+        if p.online { s += tr(" · 在线", " · online") }
+        else if let t = p.lastSeen {
+            let f = RelativeDateTimeFormatter()
+            f.locale = Locale(identifier: isEnglish ? "en" : "zh-Hans")
+            s += tr(" · 最近在线 ", " · last seen ") + f.localizedString(for: t, relativeTo: Date())
+        }
+        return s
+    }
+
+    /// 复制一段可以直接发给对方的邀请
+    private func copyInvite(_ p: RelayPerson) {
+        let text = tr("""
+            Convoy 手机远程邀请
+            中继地址：\(hub.config.relay)
+            邀请码：\(p.code)
+            在 Convoy 侧栏顶部点手机图标，填进这两项，再打开「开启手机远程」。这个邀请码只能在一台 Mac 上用。
+            """, """
+            Convoy phone remote invite
+            Relay address: \(hub.config.relay)
+            Invite code: \(p.code)
+            In Convoy, click the phone icon at the top of the sidebar, fill in both, then turn on phone remote. The code works on one Mac only.
+            """)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        copied = p.id
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if copied == p.id { copied = nil } }
     }
 }

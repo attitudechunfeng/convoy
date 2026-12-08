@@ -58,9 +58,9 @@ async function unseal(s) {
 const api = (path, extra) => `/api/${path}?room=${room}&role=phone&t=${encodeURIComponent(pair.token)}${extra || ''}`;
 
 // ---------- 连接：SSE 收，POST 发；断了自动续上 ----------
-const net = { es: null, last: LS.get('last') || '', open: false, peer: false, lastData: 0, everOpen: false };
+const net = { es: null, last: LS.get('last') || '', open: false, peer: false, lastData: 0, everOpen: false, denied: false };
 function connect() {
-  if (!pair) return;
+  if (!pair || net.denied) return;
   if (net.es) net.es.close();
   net.open = false; renderNet();
   const es = new EventSource(api('events', net.last ? '&since=' + encodeURIComponent(net.last) : ''));
@@ -77,7 +77,18 @@ function connect() {
   };
   es.addEventListener('presence', e => { net.lastData = Date.now(); try { net.peer = JSON.parse(e.data).peer; } catch (x) {} renderNet(); });
   es.addEventListener('ping', () => { net.lastData = Date.now(); });
-  es.onerror = () => { net.open = false; renderNet(); };   // 浏览器自己会带着 Last-Event-ID 重连
+  es.addEventListener('revoked', () => denied());
+  es.onerror = () => {
+    net.open = false; renderNet();   // 浏览器自己会带着 Last-Event-ID 重连
+    // 连接被直接拒绝（不会再自动重连）：问一下中继是不是授权没了
+    if (es.readyState === 2) fetch(api('whoami'), { cache: 'no-store' }).then(r => { if (r.status === 403) denied(); }).catch(() => {});
+  };
+}
+// 中继不再认这台手机（授权被收回、或 Mac 换了口令）：停下来，提示重新配对
+function denied() {
+  net.denied = true; net.open = false;
+  if (net.es) net.es.close();
+  renderNet();
 }
 let inChain = Promise.resolve(), saveTimer = 0;
 function saveLast() { clearTimeout(saveTimer); saveTimer = setTimeout(() => LS.set('last', net.last), 500); }
@@ -160,9 +171,11 @@ function show(id) { document.querySelectorAll('.view').forEach(v => v.classList.
 function renderNet() {
   const ok = net.open && net.peer, d = $('netDot'), b = $('banner');
   d.className = 'dot ' + (ok ? 'ok' : net.open ? 'warn' : '');
-  $('netText').textContent = !net.open ? (net.everOpen ? tr('重连中…', 'Reconnecting…') : tr('连接中…', 'Connecting…'))
+  $('netText').textContent = net.denied ? tr('授权已失效', 'Access revoked') : !net.open ? (net.everOpen ? tr('重连中…', 'Reconnecting…') : tr('连接中…', 'Connecting…'))
     : net.peer ? tr('电脑在线', 'Mac online') : tr('电脑离线', 'Mac offline');
-  const msg = !pair ? '' : !net.open ? (net.everOpen ? tr('网络断了，正在重连，消息不会丢', 'Connection lost, reconnecting. Nothing will be lost.') : '')
+  const msg = !pair ? '' : net.denied ? tr('中继不再认这台手机：授权可能被收回了，或电脑换了口令。请到 ⋯ 里取消配对，再在 Mac 上重新配对。',
+    'The relay no longer accepts this phone: access may have been revoked, or the Mac’s token changed. Unpair in ⋯ and pair again from your Mac.')
+    : !net.open ? (net.everOpen ? tr('网络断了，正在重连，消息不会丢', 'Connection lost, reconnecting. Nothing will be lost.') : '')
     : !net.peer ? tr('电脑不在线（休眠或 Convoy 没开），发的消息会在它上线后送到', 'Your Mac is offline (asleep or Convoy closed). Messages will be delivered when it’s back.') : '';
   b.textContent = msg;
   b.classList.toggle('on', !!msg && document.querySelector('.view.on')?.id !== 'pairv');

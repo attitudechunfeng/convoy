@@ -3,7 +3,8 @@
 #   remote/deploy.sh root@1.2.3.4 [端口，默认 8443]
 # 做的事：
 #   1. 把 relay.py 和手机网页（remote/web + Convoy 的聊天页）拷到 /opt/convoy-relay
-#   2. 第一次部署时生成中继口令，存在服务器 /etc/convoy-relay/token
+#   2. 第一次部署时生成中继主人的口令，存在服务器 /etc/convoy-relay/token；
+#      授权的人（邀请码、绑定的 Mac）存在 /var/lib/convoy-relay/people.json，在主人的 Convoy 里管理
 #   3. 用 systemd 跑成常驻服务 convoy-relay，崩了自动拉起
 #   4. 证书：设了 CONVOY_LE_AGREE=1（表示同意 Let's Encrypt 订户协议）时，给服务器 IP 申请 Let's Encrypt
 #      证书（6 天短期证书），并加一个每 12 小时检查一次的定时任务自动续期；需要 80 端口空着。
@@ -35,7 +36,9 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=/bin/sh -c 'exec /usr/bin/python3 /opt/convoy-relay/relay.py --port ${PORT} --web /opt/convoy-relay/web --cert /etc/convoy-relay/cert.pem --key /etc/convoy-relay/key.pem --token "\$(cat /etc/convoy-relay/token)"'
+ExecStart=/bin/sh -c 'exec /usr/bin/python3 /opt/convoy-relay/relay.py --port ${PORT} --web /opt/convoy-relay/web --cert /etc/convoy-relay/cert.pem --key /etc/convoy-relay/key.pem --token "\$(cat /etc/convoy-relay/token)" --state /var/lib/convoy-relay'
+StateDirectory=convoy-relay
+StateDirectoryMode=0700
 Restart=always
 RestartSec=2
 DynamicUser=no
