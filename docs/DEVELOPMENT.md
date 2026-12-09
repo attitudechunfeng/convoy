@@ -114,7 +114,7 @@ GitHub Actions（`.github/workflows/ci.yml`）在每次推送和 PR 上编译一
 
 ## 右栏：对话
 
-是一个网页视图，用 marked 渲染 Markdown，跟随系统深浅色。加粗按 Antigravity 用的 remark-cjk-friendly 放宽：`**` 紧挨中文标点、另一侧是中文时也算数（标准规则下「**全量（含 A）**全量」不加粗），做法见 `markdown.js`。Claude 会话的配色参照 Claude：浅色是暖白底、暖灰线，深色是暖炭灰，主按钮是 Claude 橙；Codex、Antigravity 会话换成各自原生的配色和字号（见下）。左栏底色用 Claude 那套暖色。
+是一个网页视图，用 marked 渲染 Markdown，跟随系统深浅色。加粗按 Antigravity 用的 remark-cjk-friendly 放宽：`**` 紧挨中文标点、另一侧是中文时也算数（标准规则下「**全量（含 A）**全量」不加粗），做法见 `markdown.js`。表格的对齐按 Markdown 里写的（数字列 `---:` 靠右）。窄屏（手机）上表格只留横线；放不下时，3 列以上、长文字格子占到四分之一的每行排成一张卡片，其余左右滑动、第一列固定（`layoutTables`）。超过 8 行的用户消息默认折叠（`measureUsers`）。Claude 会话的配色参照 Claude：浅色是暖白底、暖灰线，深色是暖炭灰，主按钮是 Claude 橙；Codex、Antigravity 会话换成各自原生的配色和字号（见下）。左栏底色用 Claude 那套暖色。
 
 - **Codex 对齐原生**（`CodexView.swift`）：按它记录里的 `item_completed` 事件解析，用的是和原生界面同一份数据，规则照 Codex 桌面版自己的界面代码。
   - 一轮是：用户消息、工作区、最终回复（phase final_answer）、「已编辑 N 个文件 +a −b」卡片（只有一个文件时写文件名）。

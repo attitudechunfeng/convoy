@@ -53,9 +53,13 @@ code { font: 13px/1.5 ui-monospace, "SF Mono", Menlo, monospace; }
 .asst :not(pre) > code { background: var(--code); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; font-size: 12.5px; }
 pre { background: var(--code); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; overflow-x: auto; margin: .7em 0; }
 pre code { font-size: 12.5px; }
-.asst table { border-collapse: collapse; margin: .8em 0; font-size: 14px; display: block; overflow-x: auto; }
-.asst th, .asst td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
-.asst th { background: var(--code); font-weight: 600; }
+/* 表格（回复、过程说明里都有）：对齐按 Markdown 里写的，数字列 ---: 靠右 */
+:is(.asst, .cnote, .note, .abody) table { border-collapse: collapse; margin: .8em 0; font-size: 14px; display: block; overflow-x: auto; }
+:is(.asst, .cnote, .note, .abody) :is(th, td) { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+:is(.asst, .cnote, .note, .abody) th { background: var(--code); font-weight: 600; }
+:is(.asst, .cnote, .note, .abody) :is(th, td)[align="right"] { text-align: right; }
+:is(.asst, .cnote, .note, .abody) :is(th, td)[align="center"] { text-align: center; }
+.tk { display: none; }
 
 /* 步骤：工具调用和思考 */
 .steps { margin: 6px 0 10px; }
@@ -400,6 +404,24 @@ html.remote pre { white-space: pre-wrap; word-break: break-word; }
 html.remote .box { padding: 8px 8px 6px 12px; }
 html.remote .bar { gap: 2px; }
 html.remote .chip { padding: 3px 6px; max-width: 34vw; overflow: hidden; text-overflow: ellipsis; }
+/* 手机上的表格：字小一号，去掉竖线只留横线。窄屏放不下时换排法（layoutTables 判断）：
+   文字多的多列表格每行排成一张卡片（第一格当标题，其余「表头 值」一项一行）；短的（数字为主）左右滑动，第一列固定 */
+html.remote :is(.asst, .cnote, .note, .abody) table { font-size: 13.5px; line-height: 1.5; border: 1px solid var(--line); border-radius: 10px; border-collapse: separate; border-spacing: 0; }
+html.remote :is(.asst, .cnote, .note, .abody) :is(th, td) { border: 0; border-bottom: 1px solid var(--line); padding: 7px 10px; }
+html.remote :is(.asst, .cnote, .note, .abody) tr:last-child td { border-bottom: 0; }
+html :is(.asst, .cnote, .note, .abody) table.tfit { display: table; }
+html :is(.asst, .cnote, .note, .abody) table.tcards { display: block; border: 0; border-radius: 0; overflow: visible; }
+table.tcards thead { display: none; }
+table.tcards tbody, table.tcards tr { display: block; }
+table.tcards tr { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; margin: 0 0 8px; }
+html :is(.asst, .cnote, .note, .abody) table.tcards td { display: grid; grid-template-columns: var(--tkw, 4em) minmax(0, 1fr); column-gap: 10px; border: 0; padding: 2px 0; text-align: left; }
+table.tcards td .tk { display: block; color: var(--muted); }
+html :is(.asst, .cnote, .note, .abody) table.tcards td:first-child { display: block; font-weight: 600; padding: 0 0 4px; }
+table.tcards td:first-child .tk { display: none; }
+:is(.asst, .cnote, .note, .abody) table.tscroll :is(th, td) { white-space: nowrap; }
+:is(.asst, .cnote, .note, .abody) table.tscroll td.tlong { white-space: normal; min-width: 11em; }
+:is(.asst, .cnote, .note, .abody) table.tscroll :is(th, td):first-child { position: sticky; left: 0; z-index: 1; background: var(--bg); box-shadow: inset -1px 0 0 var(--line); }
+:is(.asst, .cnote, .note, .abody) table.tscroll th:first-child { background: linear-gradient(var(--code), var(--code)), var(--bg); }
 /* Antigravity 会话的字体、字号（配色在上面 body[data-kind="antigravity"] 里）：放在最后，盖过通用样式。
    字重和变体照它的 Google Sans 设置：正文 350、宽度 92；加粗 600（Flex 里按 490 画）；斜体用倾斜轴；
    标题 h1/h2 24/20px、550、圆角 20、宽度 100，h3/h4 18/14px、450、宽度 94；代码用 Google Sans Code 400 */
@@ -685,11 +707,41 @@ function measureUsers(all) {
     b.dataset.m = '1';
   }
 }
+// 表格在窄屏（手机）放不下时换排法：不折行要多宽量一下，放得下就照常；放不下时，3 列以上、长文字（超过 14 个字的格子）
+// 占到四分之一的排成卡片，其余左右滑动。每格里先包好「表头」「值」两段，卡片排法才显示表头。只量新换上去的，all 时全量
+const TABLES = ':is(.asst, .cnote, .note, .abody) table';
+function prepTable(t) {
+  t._prep = true;
+  const heads = [...(t.tHead?.rows[0]?.cells || [])].map(h => h.textContent.trim());
+  for (const r of t.tBodies[0]?.rows || []) [...r.cells].forEach((c, i) => {
+    if (c.textContent.trim().length > 14) c.classList.add('tlong');
+    c.innerHTML = `<span class="tk">${esc(heads[i] || '')}</span><span class="tv">${c.innerHTML}</span>`;
+  });
+  const ems = h => [...h].reduce((a, ch) => a + (ch.charCodeAt(0) > 255 ? 1 : 0.55), 0);
+  t.style.setProperty('--tkw', Math.min(Math.max(2, ...heads.slice(1).map(ems)) + 0.5, 6.5) + 'em');
+}
+function layoutTables(all) {
+  for (const t of $('log').querySelectorAll(all ? TABLES : TABLES + ':not([data-m])')) {
+    const box = t.parentElement.clientWidth;
+    if (!box) continue;   // 还没显示出来（收起的折叠区里），下次再量
+    if (!t._prep) prepTable(t);
+    t.dataset.m = '1';
+    t.classList.remove('tcards', 'tscroll', 'tfit');
+    if (box >= 560) continue;
+    t.style.display = 'table'; t.style.width = 'max-content';
+    const need = t.offsetWidth;
+    t.style.display = ''; t.style.width = '';
+    if (need <= box) { t.classList.add('tfit'); continue; }   // 放得下：外框贴着表格，不留右边那截空白
+    const cells = t.querySelectorAll('td'), cols = t.rows[0]?.cells.length || 0;
+    const long = t.querySelectorAll('td.tlong').length;
+    t.classList.add(cols >= 3 && long * 4 >= cells.length ? 'tcards' : 'tscroll');
+  }
+}
 let measureQueued = false;
 window.addEventListener('resize', () => {
   if (measureQueued) return;
   measureQueued = true;
-  requestAnimationFrame(() => { measureQueued = false; measureUsers(true); });
+  requestAnimationFrame(() => { measureQueued = false; measureUsers(true); layoutTables(true); });
 });
 // Codex「用时」：秒向下取整，零的单位省掉（3分钟、1小时 5秒）
 function cxDur(ms) {
@@ -935,6 +987,7 @@ function render() {
   }
   patchBlocks($('log'), out.length ? (more ? [more, ...out] : out) : [empty]);
   measureUsers(false);
+  layoutTables(false);
   for (const pre of $('log').querySelectorAll('pre')) {
     if (!pre.querySelector('.codecopy')) pre.insertAdjacentHTML('beforeend', `<button class="codecopy">${tr('复制', 'Copy')}</button>`);
   }
@@ -1005,7 +1058,7 @@ function copied(btn) {
   setTimeout(() => { btn.textContent = old; }, 1400);
 }
 document.addEventListener('click', e => {
-  requestAnimationFrame(() => measureUsers(false));   // 展开折叠区后，里面的用户消息才量得出高度
+  requestAnimationFrame(() => { measureUsers(false); layoutTables(false); });   // 展开折叠区后，里面的用户消息、表格才量得出尺寸
   const ubt = e.target.closest('.ubt');
   if (ubt) {
     const b = ubt.parentElement, id = 'u:' + b.dataset.ub, open = !b.classList.contains('open');
