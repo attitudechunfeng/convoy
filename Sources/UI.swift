@@ -33,6 +33,11 @@ private func timeLabel(_ d: Date, zone: TimeZone) -> String {
     return f.string(from: d)
 }
 
+/// Antigravity 默认主题的 warning 色：浅色 #AC830B，深色 #F3C949
+func agyWarning(_ scheme: ColorScheme) -> Color {
+    scheme == .dark ? Color(red: 0xF3 / 255, green: 0xC9 / 255, blue: 0x49 / 255) : Color(red: 0xAC / 255, green: 0x83 / 255, blue: 0x0B / 255)
+}
+
 private var iconCache: [String: NSImage] = [:]
 func appIcon(_ path: String) -> NSImage {
     if let i = iconCache[path] { return i }
@@ -45,13 +50,21 @@ struct SessionRow: View {
     let s: Session
     let showProject: Bool
     var unread = false
+    @Environment(\.colorScheme) private var scheme
     let zone: TimeZone
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             Image(nsImage: appIcon(s.appPath)).resizable().frame(width: 18, height: 18).padding(.top, 1)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
-                    if s.waiting {
+                    if s.waiting && s.kind == .antigravity {
+                        // Antigravity 原生的「Needs you」：琥珀色（warning）15% 的底、40% 的边，字是正文色
+                        let warn = agyWarning(scheme)
+                        Text(s.asking ? tr("待回答", "Needs answer") : tr("待批准", "Needs approval")).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(.primary)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(Capsule().fill(warn.opacity(0.15)))
+                            .overlay(Capsule().stroke(warn.opacity(0.4), lineWidth: 1))
+                    } else if s.waiting {
                         Text(s.asking ? tr("待回答", "Needs answer") : tr("待批准", "Needs approval")).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(.white)
                             .padding(.horizontal, 5).padding(.vertical, 1)
                             .background(Capsule().fill(Color.red.opacity(0.85)))

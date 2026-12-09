@@ -136,6 +136,7 @@ let sessions = LS.get('sessions') || [], cur = LS.get('cur') || null, frameReady
 function handle(msg) {
   if (!msg || !msg.fn) return;
   if (msg.fn === 'sessions') { sessions = msg.args[0]; LS.set('sessions', sessions); renderList(); return; }
+  if (msg.fn === 'usage') { usage = msg.args[0]; LS.set('usage', usage); renderList(); return; }
   if (msg.fn === 'info') {
     info = msg.args[0]; LS.set('info', info);
     // 界面语言跟 Mac 上的 Convoy 一致
@@ -192,11 +193,33 @@ function ago(iso) {
 }
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function rowHTML(s) {
-  const tag = s.waiting ? `<span class="tag wait">${s.asking ? tr('待回答', 'Answer') : tr('待批准', 'Approve')}</span>`
+  const tag = s.waiting ? `<span class="tag wait${s.kind === 'antigravity' ? ' agy' : ''}">${s.asking ? tr('待回答', 'Answer') : tr('待批准', 'Approve')}</span>`
     : s.unread ? `<span class="tag unread">${tr('未读', 'Unread')}</span>` : '';
   const meta = [s.app, s.project, ago(s.updated)].filter(Boolean).join(' · ');
   return `<div class="row" data-id="${esc(s.id)}"><span class="k ${esc(s.kind)}${s.running ? ' run' : ''}"></span>
-    <div class="b"><div class="t">${tag}${esc(s.title)}</div><div class="m">${s.running ? tr('运行中 · ', 'Running · ') : ''}${esc(meta)}</div></div></div>`;
+    <div class="b"><div class="t">${tag}${esc(s.title)}</div><div class="m">${s.waiting ? '' : s.running ? tr('运行中 · ', 'Running · ') : ''}${esc(meta)}</div></div></div>`;
+}
+// 用量：和电脑侧栏底部的「用量」一样。收起时一行摘要（每个应用用得最多的那项），展开看每项的进度和重置时间
+let usage = LS.get('usage') || null, usageOpen = LS.get('usageOpen') === true;
+const usageKind = app => /^claude/i.test(app) ? 'claude' : /^codex/i.test(app) ? 'codex' : /^antigravity/i.test(app) ? 'antigravity' : '';
+function usageHTML() {
+  if (!usage) return '';
+  const apps = (usage.apps || []).filter(a => filter === 'all' || usageKind(a.app) === filter);
+  if (!apps.length && !usage.loading) return '';
+  const pct = u => Math.round(u * 100) + '%';
+  const top = apps.map(a => {
+    const us = a.items.filter(i => typeof i.used === 'number');
+    if (!us.length) return '';
+    return `${esc(a.app)} ${pct(us.reduce((x, y) => y.used > x.used ? y : x).used)}`;
+  }).filter(Boolean).join(' · ');
+  const item = (a, it) => typeof it.used === 'number'
+    ? `<div class="ui"><span class="ul">${esc(it.label)}</span><span class="ub"><i class="${usageKind(a.app)}${it.used >= 0.8 ? ' hi' : ''}" style="width:${Math.max(2, Math.min(100, it.used * 100))}%"></i></span><span class="up">${pct(it.used)}</span></div>`
+      + (it.note ? `<div class="unote">${esc(it.note)}</div>` : '')
+    : `<div class="ui"><span class="ul">${esc(it.label)}</span><span class="uv">${esc(it.note)}</span></div>`;
+  const body = usageOpen ? apps.map(a => `<div class="ua"><div class="un"><span class="k ${usageKind(a.app)}"></span>${esc(a.app)}</div>${a.items.map(it => item(a, it)).join('')}</div>`).join('') : '';
+  const sub = usageOpen ? (usage.time ? tr('更新于 ', 'Updated ') + esc(usage.time) : '') : top;
+  return `<div class="usage${usageOpen ? ' open' : ''}"><div class="uh" data-u="toggle"><span class="chev">›</span><b>${tr('用量', 'Usage')}</b><span class="us">${sub}</span>`
+    + `<button class="ur" data-u="refresh" aria-label="${tr('刷新用量', 'Refresh usage')}">${usage.loading ? '…' : '↻'}</button></div>${body}</div>`;
 }
 function renderList() {
   const kinds = [...new Set(sessions.map(s => s.kind))];
@@ -209,11 +232,20 @@ function renderList() {
     unread = list.filter(s => s.unread && !s.running && !s.waiting), rest = list.filter(s => !s.waiting && !s.running && !s.unread);
   const sec = (title, arr) => arr.length ? `<div class="sec">${title}</div>` + arr.map(rowHTML).join('') : '';
   $('list').innerHTML = !sessions.length ? `<div class="emptyl">${net.open ? tr('还没有会话', 'No sessions yet') : tr('连接中…', 'Connecting…')}</div>`
-    : sec(tr('等你处理', 'Needs you'), waiting) + sec(tr('运行中', 'Running'), running) + sec(tr('未读', 'Unread'), unread) + sec(tr('最近', 'Recent'), rest.slice(0, 60));
+    : usageHTML() + sec(tr('等你处理', 'Needs you'), waiting) + sec(tr('运行中', 'Running'), running) + sec(tr('未读', 'Unread'), unread) + sec(tr('最近', 'Recent'), rest.slice(0, 60));
   if (navigator.setAppBadge) { const n = sessions.filter(s => s.waiting || s.unread).length; (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {}); }
 }
 $('tabs').addEventListener('click', e => { const b = e.target.closest('[data-f]'); if (b) { filter = b.dataset.f; LS.set('filter', filter); renderList(); } });
-$('list').addEventListener('click', e => { const r = e.target.closest('[data-id]'); if (r) openSession(r.dataset.id); });
+$('list').addEventListener('click', e => {
+  const u = e.target.closest('[data-u]');
+  if (u) {
+    if (u.dataset.u === 'refresh') { send({ type: 'usage' }); if (usage) usage.loading = true; }
+    else { usageOpen = !usageOpen; LS.set('usageOpen', usageOpen); }
+    renderList();
+    return;
+  }
+  const r = e.target.closest('[data-id]'); if (r) openSession(r.dataset.id);
+});
 
 function openSession(id) {
   cur = id; LS.set('cur', id);

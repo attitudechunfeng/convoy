@@ -31,6 +31,12 @@ header .grow { flex: 1; min-width: 0; }
 .btn:hover { border-color: var(--faint); }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); display: inline-block; }
 .dot.run { background: var(--accent); animation: pulse 1.2s infinite; }
+/* 在等你批准 / 回答：琥珀色，不闪（Antigravity 用它原生的 warning 色） */
+body { --warn: #d97706; }
+body[data-kind="antigravity"] { --warn: #ac830b; }
+@media (prefers-color-scheme: dark) { body[data-kind="antigravity"] { --warn: #f3c949; } }
+.dot.wait { background: var(--warn); }
+.wdot { width: 8px; height: 8px; margin: 0 2px; border-radius: 50%; background: var(--warn); flex: none; }
 @keyframes pulse { 50% { opacity: .35; } }
 
 #scroll { flex: 1; overflow-y: auto; }
@@ -53,10 +59,12 @@ code { font: 13px/1.5 ui-monospace, "SF Mono", Menlo, monospace; }
 .asst :not(pre) > code { background: var(--code); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; font-size: 12.5px; }
 pre { background: var(--code); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; overflow-x: auto; margin: .7em 0; }
 pre code { font-size: 12.5px; }
-/* 表格（回复、过程说明里都有）：对齐按 Markdown 里写的，数字列 ---: 靠右 */
-:is(.asst, .cnote, .note, .abody) table { border-collapse: collapse; margin: .8em 0; font-size: 14px; display: block; overflow-x: auto; }
-:is(.asst, .cnote, .note, .abody) :is(th, td) { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
-:is(.asst, .cnote, .note, .abody) th { background: var(--code); font-weight: 600; }
+/* 表格（回复、过程说明里都有）：照各家原生。外面包一层横向滚动（.tw），表格至少撑满一行。
+   默认（Claude）：只有横线，表头粗体、下面一条正文色 20% 的线，行间 12%；格子右边留 16px、左边不留；14px、行高 1.7 */
+:is(.asst, .cnote, .note, .abody) .tw { overflow-x: auto; margin: 4px 0 24px; }
+:is(.asst, .cnote, .note, .abody) table { border-collapse: collapse; min-width: 100%; margin: 0; font-size: 14px; line-height: 1.7; }
+:is(.asst, .cnote, .note, .abody) :is(th, td) { border: 0; border-bottom: 1px solid color-mix(in srgb, var(--fg) 12%, transparent); padding: 8px 16px 8px 0; text-align: left; vertical-align: top; }
+:is(.asst, .cnote, .note, .abody) th { font-weight: 700; color: var(--fg); background: none; border-bottom-color: color-mix(in srgb, var(--fg) 20%, transparent); }
 :is(.asst, .cnote, .note, .abody) :is(th, td)[align="right"] { text-align: right; }
 :is(.asst, .cnote, .note, .abody) :is(th, td)[align="center"] { text-align: center; }
 .tk { display: none; }
@@ -104,6 +112,9 @@ body[data-kind="codex"] #progress .star::before { content: ""; display: block; w
 body[data-kind="antigravity"] #progress .star::before { content: "✦"; background: linear-gradient(135deg, #4285f4, #9b72cb, #d96570); -webkit-background-clip: text; color: transparent; }
 body[data-kind="antigravity"] #progress .star { animation: breathe 1.6s ease-in-out infinite; }
 @keyframes breathe { 50% { transform: scale(.75); opacity: .55; } }
+#progress.wait .star, #progress.wait .star::before { animation: none !important; }
+#progress.wait .star::before { content: "●" !important; background: none !important; color: var(--warn) !important; -webkit-background-clip: border-box !important; border: 0 !important; width: auto !important; height: auto !important; margin: 0 !important; font-size: 10px; }
+#progress.wait #elapsed { color: var(--fg); }
 #progress .cur { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 
 footer { padding: 0 28px 18px; }
@@ -362,8 +373,6 @@ header .m { font-size: 11.5px; }
 .asst strong { font-weight: 600; }
 .asst :not(pre) > code { border: 0; background: var(--code); color: color-mix(in srgb, var(--fg) 88%, var(--accent)); padding: 2px 6px; border-radius: 6px; }
 .asst pre { border-radius: 12px; border-color: var(--line); padding: 14px 16px; }
-.asst table { border-radius: 10px; }
-.asst th { background: var(--code); }
 .user { margin: 26px 0 20px; }
 .user .wrap > div:first-child { border-radius: 18px; padding: 10px 16px; font-size: 15.5px; line-height: 1.65; }
 
@@ -404,24 +413,21 @@ html.remote pre { white-space: pre-wrap; word-break: break-word; }
 html.remote .box { padding: 8px 8px 6px 12px; }
 html.remote .bar { gap: 2px; }
 html.remote .chip { padding: 3px 6px; max-width: 34vw; overflow: hidden; text-overflow: ellipsis; }
-/* 手机上的表格：字小一号，去掉竖线只留横线。窄屏放不下时换排法（layoutTables 判断）：
-   文字多的多列表格每行排成一张卡片（第一格当标题，其余「表头 值」一项一行）；短的（数字为主）左右滑动，第一列固定 */
-html.remote :is(.asst, .cnote, .note, .abody) table { font-size: 13.5px; line-height: 1.5; border: 1px solid var(--line); border-radius: 10px; border-collapse: separate; border-spacing: 0; }
-html.remote :is(.asst, .cnote, .note, .abody) :is(th, td) { border: 0; border-bottom: 1px solid var(--line); padding: 7px 10px; }
-html.remote :is(.asst, .cnote, .note, .abody) tr:last-child td { border-bottom: 0; }
-html :is(.asst, .cnote, .note, .abody) table.tfit { display: table; }
-html :is(.asst, .cnote, .note, .abody) table.tcards { display: block; border: 0; border-radius: 0; overflow: visible; }
+/* 窄屏（手机）放不下的表格换排法（layoutTables 判断）：文字多的多列表格每行排成一张卡片（第一格当标题，
+   其余「表头 值」一项一行）；短的（数字为主）左右滑动，第一列固定 */
+html body :is(.asst, .cnote, .note, .abody) table.tcards { display: block; border: 0; border-radius: 0; min-width: 0; }
 table.tcards thead { display: none; }
 table.tcards tbody, table.tcards tr { display: block; }
 table.tcards tr { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; margin: 0 0 8px; }
-html :is(.asst, .cnote, .note, .abody) table.tcards td { display: grid; grid-template-columns: var(--tkw, 4em) minmax(0, 1fr); column-gap: 10px; border: 0; padding: 2px 0; text-align: left; }
+html :is(.asst, .cnote, .note, .abody) table.tcards td { display: grid; grid-template-columns: var(--tkw, 4em) minmax(0, 1fr); column-gap: 10px; border: 0 !important; padding: 2px 0 !important; text-align: left; }
 table.tcards td .tk { display: block; color: var(--muted); }
-html :is(.asst, .cnote, .note, .abody) table.tcards td:first-child { display: block; font-weight: 600; padding: 0 0 4px; }
+table.tcards .tv { display: block !important; min-width: 0 !important; max-width: none !important; }
+html :is(.asst, .cnote, .note, .abody) table.tcards td:first-child { display: block; font-weight: 600; padding: 0 0 4px !important; }
 table.tcards td:first-child .tk { display: none; }
 :is(.asst, .cnote, .note, .abody) table.tscroll :is(th, td) { white-space: nowrap; }
 :is(.asst, .cnote, .note, .abody) table.tscroll td.tlong { white-space: normal; min-width: 11em; }
-:is(.asst, .cnote, .note, .abody) table.tscroll :is(th, td):first-child { position: sticky; left: 0; z-index: 1; background: var(--bg); box-shadow: inset -1px 0 0 var(--line); }
-:is(.asst, .cnote, .note, .abody) table.tscroll th:first-child { background: linear-gradient(var(--code), var(--code)), var(--bg); }
+:is(.asst, .cnote, .note, .abody) table.tscroll :is(th, td):first-child { position: sticky; left: 0; z-index: 1; background: var(--thbg, var(--bg)); box-shadow: inset -1px 0 0 var(--line); }
+:is(.asst, .cnote, .note, .abody) table.tscroll td:first-child { background: var(--bg); }
 /* Antigravity 会话的字体、字号（配色在上面 body[data-kind="antigravity"] 里）：放在最后，盖过通用样式。
    字重和变体照它的 Google Sans 设置：正文 350、宽度 92；加粗 600（Flex 里按 490 画）；斜体用倾斜轴；
    标题 h1/h2 24/20px、550、圆角 20、宽度 100，h3/h4 18/14px、450、宽度 94；代码用 Google Sans Code 400 */
@@ -476,6 +482,29 @@ body[data-kind="codex"] .step.agy .del, body[data-kind="codex"] .fcard .del { co
 body[data-kind="codex"] .step.agy .sum.mono { font-size: 13px; }
 body[data-kind="codex"] code { font-family: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, monospace; font-size: 13px; }
 body[data-kind="codex"] .crun > .row .clabel { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+/* Codex 的表格：没有外框和竖线；表头下一条重线（墨色 11.7% / 白 15.6%），行间轻线（4.9% / 4.2%）；
+   13px、数字等宽；格子右边留 21px、左边不留；表头上下 7px、半粗，行上下 8.75px，最后一行下面留 21px；文字列至少 128px */
+body[data-kind="codex"] { --tb-heavy: rgba(26,28,31,.117); --tb-light: rgba(26,28,31,.049); }
+@media (prefers-color-scheme: dark) { body[data-kind="codex"] { --tb-heavy: rgba(255,255,255,.156); --tb-light: rgba(255,255,255,.042); } }
+body[data-kind="codex"] :is(.asst, .cnote, .note, .abody) .tw { margin: 14px 0; }
+body[data-kind="codex"] :is(.asst, .cnote, .note, .abody) table { border-collapse: separate; border-spacing: 0; font-size: 13px; line-height: 22.75px; font-variant-numeric: tabular-nums; }
+body[data-kind="codex"] :is(.asst, .cnote, .note, .abody) :is(th, td) { padding: 8.75px 21px 8.75px 0; border-bottom: 1px solid var(--tb-light); overflow-wrap: break-word; }
+body[data-kind="codex"] :is(.asst, .cnote, .note, .abody) tbody tr:last-child td { border-bottom: 0; padding-bottom: 21px; }
+body[data-kind="codex"] :is(.asst, .cnote, .note, .abody) th { padding-top: 7px; padding-bottom: 7px; line-height: 14px; font-weight: 600; border-bottom-color: var(--tb-heavy); }
+body[data-kind="codex"] :is(.asst, .cnote, .note, .abody) .tv { display: inline-block; }
+/* Antigravity 的表格：圆角 12px 的外框，格子之间横竖线都有（第一列左边没有），线是黑 7.5% / 白 5%；
+   表头是 secondary 底色（黑 6% / 白 12% 混进背景）、字重 450；格子 12px × 8px、行高 1.375；每列最多 320px，至少 min(20ch, 内容宽) */
+body[data-kind="antigravity"] { --tb: rgba(0,0,0,.075); --thbg: color-mix(in srgb, #000 6%, #fff); }
+@media (prefers-color-scheme: dark) { body[data-kind="antigravity"] { --tb: rgba(255,255,255,.05); --thbg: color-mix(in srgb, #fff 12%, #070708); } }
+body[data-kind="antigravity"] :is(.asst, .cnote, .note, .abody) .tw { margin: 16px 0; }
+body[data-kind="antigravity"] :is(.asst, .cnote, .note, .abody) table { border-collapse: separate; border-spacing: 0; border: 1px solid var(--tb); border-radius: 12px; line-height: 1.375; }
+body[data-kind="antigravity"] :is(.asst, .cnote, .note, .abody) :is(th, td) { padding: 8px 12px; border: 0; border-left: 1px solid var(--tb); }
+body[data-kind="antigravity"] :is(.asst, .cnote, .note, .abody) td { border-top: 1px solid var(--tb); }
+body[data-kind="antigravity"] :is(.asst, .cnote, .note, .abody) :is(th, td):first-child { border-left: 0; }
+body[data-kind="antigravity"] :is(.asst, .cnote, .note, .abody) th { background: var(--thbg); font-weight: 450; color: var(--fg); }
+body[data-kind="antigravity"] :is(.asst, .cnote, .note, .abody) thead th:first-child { border-top-left-radius: 11px; }
+body[data-kind="antigravity"] :is(.asst, .cnote, .note, .abody) thead th:last-child { border-top-right-radius: 11px; }
+body[data-kind="antigravity"] :is(.asst, .cnote, .note, .abody) .tv { display: inline-block; max-width: 320px; overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
@@ -684,7 +713,7 @@ const diffHTML = d => `<pre class="diff"><code>${d.split('\n').map(l => `<span c
 function agyStepHTML(it, live) {
   const has = !!(it.input || it.output);
   const open = has && S.open.has(it.id) ? ' open' : '';
-  const icon = (live && !it.done) ? '<span class="spin"></span>' : '<span class="chev">▶</span>';
+  const icon = (live && !it.done) ? (S.waiting ? '<span class="wdot"></span>' : '<span class="spin"></span>') : '<span class="chev">▶</span>';
   const stat = (it.add != null || it.del != null) ? `${it.add ? `<span class="add">+${it.add}</span>` : ''}${it.del ? `<span class="del">-${it.del}</span>` : ''}` : '';
   // Codex 的命令展开后底部写结果：成功 / 退出码 N / 已停止
   const foot = it.cat === 'cmd' && it.text && S.session && S.session.kind === 'codex' ? `<div class="foot">${esc(it.text)}</div>` : '';
@@ -707,12 +736,20 @@ function measureUsers(all) {
     b.dataset.m = '1';
   }
 }
-// 表格在窄屏（手机）放不下时换排法：不折行要多宽量一下，放得下就照常；放不下时，3 列以上、长文字（超过 14 个字的格子）
-// 占到四分之一的排成卡片，其余左右滑动。每格里先包好「表头」「值」两段，卡片排法才显示表头。只量新换上去的，all 时全量
+// 表格：每张表包一层横向滚动（.tw），每格包好「表头」「值」两段（卡片排法才显示表头）。
+// 每列最小宽度照原生：Antigravity min(20ch, 内容宽)，Codex min(128px, 内容宽)，Claude 不设。
+// 窄屏（手机）放不下时换排法：3 列以上、长文字（超过 14 个字的格子）占到四分之一的排成卡片，其余左右滑动。只量新换上去的，all 时全量
 const TABLES = ':is(.asst, .cnote, .note, .abody) table';
 function prepTable(t) {
   t._prep = true;
+  if (!t.parentElement.classList.contains('tw')) {
+    const w = document.createElement('div');
+    w.className = 'tw';
+    t.replaceWith(w);
+    w.append(t);
+  }
   const heads = [...(t.tHead?.rows[0]?.cells || [])].map(h => h.textContent.trim());
+  for (const h of t.tHead?.rows[0]?.cells || []) h.innerHTML = `<span class="tv">${h.innerHTML}</span>`;
   for (const r of t.tBodies[0]?.rows || []) [...r.cells].forEach((c, i) => {
     if (c.textContent.trim().length > 14) c.classList.add('tlong');
     c.innerHTML = `<span class="tk">${esc(heads[i] || '')}</span><span class="tv">${c.innerHTML}</span>`;
@@ -721,17 +758,22 @@ function prepTable(t) {
   t.style.setProperty('--tkw', Math.min(Math.max(2, ...heads.slice(1).map(ems)) + 0.5, 6.5) + 'em');
 }
 function layoutTables(all) {
+  const kind = document.body.dataset.kind;
   for (const t of $('log').querySelectorAll(all ? TABLES : TABLES + ':not([data-m])')) {
+    if (!t._prep) prepTable(t);
     const box = t.parentElement.clientWidth;
     if (!box) continue;   // 还没显示出来（收起的折叠区里），下次再量
-    if (!t._prep) prepTable(t);
     t.dataset.m = '1';
-    t.classList.remove('tcards', 'tscroll', 'tfit');
-    if (box >= 560) continue;
-    t.style.display = 'table'; t.style.width = 'max-content';
+    t.classList.remove('tcards', 'tscroll');
+    const tvs = [...t.querySelectorAll('.tv')];
+    for (const v of tvs) v.style.minWidth = '';
+    // 不折行时要多宽（整张表、每一格）
+    t.style.width = 'max-content'; t.style.minWidth = '0';
     const need = t.offsetWidth;
-    t.style.display = ''; t.style.width = '';
-    if (need <= box) { t.classList.add('tfit'); continue; }   // 放得下：外框贴着表格，不留右边那截空白
+    const nat = kind === 'antigravity' || kind === 'codex' ? tvs.map(v => Math.ceil(v.getBoundingClientRect().width)) : null;
+    t.style.width = ''; t.style.minWidth = '';
+    if (nat) tvs.forEach((v, i) => { v.style.minWidth = kind === 'antigravity' ? `min(20ch, ${nat[i]}px)` : `${Math.min(128, nat[i])}px`; });
+    if (box >= 560 || need <= box) continue;
     const cells = t.querySelectorAll('td'), cols = t.rows[0]?.cells.length || 0;
     const long = t.querySelectorAll('td.tlong').length;
     t.classList.add(cols >= 3 && long * 4 >= cells.length ? 'tcards' : 'tscroll');
@@ -779,7 +821,10 @@ function agyRowHTML(it, live) {
   if (it.kind === 'compact') return `<div class="step agy flat compact"><div class="row"><span class="chev"></span><span class="sum">${esc(it.text)}</span></div></div>`;
   if (it.kind === 'tgroup') {
     const running = live && !it.done;
-    return `<div class="crun${S.open.has(it.id) ? ' open' : ''}" data-id="${esc(it.id)}"><div class="row">${running ? '<span class="spin"></span>' : '<span class="chev">▶</span>'}<span class="clabel">${esc(it.summary)}</span></div>
+    // 在等你批准时和原生一样：这一行改写成「等你批准」，不转圈
+    const wait = running && S.waiting;
+    const label = wait ? (S.session && S.session.asking ? tr('等你回答', 'Waiting for your answer') : tr('等你批准', 'Waiting for your approval')) : it.summary;
+    return `<div class="crun${S.open.has(it.id) ? ' open' : ''}" data-id="${esc(it.id)}"><div class="row">${wait ? '<span class="wdot"></span>' : running ? '<span class="spin"></span>' : '<span class="chev">▶</span>'}<span class="clabel">${esc(label)}</span></div>
       <div class="body">${(it.kids || []).map(k => agyRowHTML(k, live)).join('')}</div></div>`;
   }
   return agyStepHTML(it, live);
@@ -1026,6 +1071,13 @@ function updateProgress() {
   const p = $('progress');
   p.classList.toggle('on', S.running);
   if (!S.running) return;
+  // 在等你批准 / 回答：和原生一样只写在等什么，不走秒、不转圈
+  p.classList.toggle('wait', !!S.waiting);
+  if (S.waiting) {
+    $('elapsed').textContent = S.session && S.session.asking ? tr('等你回答', 'Waiting for your answer') : tr('等你批准', 'Waiting for your approval');
+    $('cur').textContent = '';
+    return;
+  }
   const since = lastUserTs();
   if (since) {
     const s = Math.max(0, Math.floor((Date.now() - since) / 1000));
@@ -1370,12 +1422,15 @@ window.AD = {
     $('hdr').style.display = ''; $('ftr').style.display = '';
     autosize();
     $('title').textContent = s.title;
-    $('meta').textContent = [s.app, s.project, s.running ? tr('运行中', 'Running') : tr('空闲', 'Idle')].filter(Boolean).join(' · ');
-    $('dot').classList.toggle('run', s.running);
+    const st = s.waiting ? (s.asking ? tr('等你回答', 'Needs your answer') : tr('等你批准', 'Needs approval')) : s.running ? tr('运行中', 'Running') : tr('空闲', 'Idle');
+    $('meta').textContent = [s.app, s.project, st].filter(Boolean).join(' · ');
+    $('dot').classList.toggle('run', s.running && !s.waiting);
+    $('dot').classList.toggle('wait', !!s.waiting);
     $('openApp').textContent = s.canOpen ? tr(`在 ${s.app} 中打开`, `Open in ${s.app}`) : tr(`切到 ${s.app}`, `Open in ${s.app}`);
     $('openApp').style.display = s.draft ? 'none' : '';
     renderChips(); renderButtons();
     $('hint').textContent = s.hint;
+    if (S.waiting !== !!s.waiting) { S.waiting = !!s.waiting; if (!changed) render(); updateProgress(); }
     if (S.running !== s.running) { S.running = s.running; if (!changed) render(); renderQueued(); tickProgress(); }
     renderSuggestion();
     if (changed) {

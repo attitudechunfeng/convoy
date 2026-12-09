@@ -483,6 +483,7 @@ final class Model: ObservableObject {
             usage = await readUsage(previous: usage)
             usageTime = Date()
             usageLoading = false
+            remote.pushUsage()   // 手机连着就把新用量推过去
         }
     }
 
@@ -794,6 +795,7 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
     private struct Header: Encodable {
         let id, kind, title, app, project, hint, model, perm: String
         let running, canOpen, canChip, draft: Bool
+        var waiting = false, asking = false   // 在等你批准 / 回答
     }
 
     private func pushHeader() {
@@ -815,7 +817,7 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
                     : tr("回车发送，Shift+回车换行。全程在后台操作 \(s.app)，不切前台。", "Return to send, Shift+Return for a new line. \(s.app) is driven in the background and never brought to the front.")
             h = Header(id: s.id, kind: s.kind.rawValue, title: s.title, app: s.app, project: s.project, hint: hint,
                        model: s.model, perm: s.perm, running: s.running, canOpen: s.link != nil,
-                       canChip: true, draft: false)
+                       canChip: true, draft: false, waiting: s.waiting, asking: s.asking)
         } else { return }
         let j = encode(h)
         guard j != lastHeader else { return }

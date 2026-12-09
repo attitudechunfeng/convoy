@@ -57,8 +57,33 @@ button { font: inherit; color: inherit; }
 .row .t { font-size: 15.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .m { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tag { font-size: 11px; color: #fff; border-radius: 999px; padding: 1px 7px; margin-right: 6px; vertical-align: 1px; }
-.tag.wait { background: #d9534f; } .tag.unread { background: var(--accent); } .tag.run { background: var(--faint); }
+.tag.wait { background: #d9534f; }
+/* Antigravity 原生的「Needs you」：warning 色 15% 的底、40% 的边，字是正文色 */
+.tag.wait.agy { --w: #ac830b; background: color-mix(in srgb, var(--w) 15%, transparent); border: 1px solid color-mix(in srgb, var(--w) 40%, transparent); color: var(--fg); padding: 0 6px; }
+@media (prefers-color-scheme: dark) { .tag.wait.agy { --w: #f3c949; } } .tag.unread { background: var(--accent); } .tag.run { background: var(--faint); }
 .emptyl { color: var(--faint); text-align: center; padding: 30vh 20px 0; }
+/* 用量卡片：和电脑侧栏底部的「用量」一样（进度条用各应用的颜色，用到 80% 变红） */
+.usage { margin: 6px 12px 4px; background: var(--bubble); border-radius: 12px; padding: 8px 12px; font-size: 12.5px; }
+.usage .uh { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.usage .uh b { font-weight: 600; }
+.usage .chev { display: inline-block; width: 10px; font-size: 15px; line-height: 1; transition: transform .15s; }
+.usage.open .chev { transform: rotate(90deg); }
+.usage .us { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--faint); font-size: 12px; }
+.usage .ur { border: 0; background: none; color: var(--muted); font-size: 16px; line-height: 1; padding: 0 0 0 6px; }
+.usage .ua { margin-top: 9px; }
+.usage .un { display: flex; align-items: center; gap: 6px; font-weight: 500; margin-bottom: 3px; }
+.usage .k { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.usage .k.claude, .usage .ub i.claude { background: var(--claude); }
+.usage .k.codex, .usage .ub i.codex { background: var(--codex); }
+.usage .k.antigravity, .usage .ub i.antigravity { background: var(--antigravity); }
+.usage .ui { display: flex; align-items: center; gap: 8px; margin: 4px 0 2px; }
+.usage .ul { width: 86px; flex: none; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.usage .ub { flex: 1; height: 4px; border-radius: 99px; background: color-mix(in srgb, var(--fg) 8%, transparent); overflow: hidden; }
+.usage .ub i { display: block; height: 100%; border-radius: 99px; }
+.usage .ub i.hi { background: rgb(217 83 79 / .85); }
+.usage .up { width: 34px; flex: none; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.usage .uv { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+.usage .unote { color: var(--faint); font-size: 11px; padding-left: 94px; }
 
 /* 聊天 */
 #chatv { position: relative; }

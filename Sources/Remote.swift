@@ -446,6 +446,7 @@ final class RemoteHub: ObservableObject {
         agyTimer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in self?.pollAgyApprovals() }
         updateAwake()
         pushSessions(force: true)
+        pushUsage(force: true)
     }
 
     // MARK: 授权的人（只有中继主人能管）
@@ -551,6 +552,25 @@ final class RemoteHub: ObservableObject {
         post(String(decoding: d, as: UTF8.self), k: k)
     }
 
+    /// 用量：和电脑侧栏底部的「用量」一样，按应用分组，每项是名称、已用比例（有的话）和重置时间或额度。变了才推
+    private var lastUsage = ""
+    func pushUsage(force: Bool = false) {
+        guard let m = model, link != nil else { return }
+        let apps: [[String: Any]] = m.usage.map { a in
+            ["app": a.app, "items": a.items.map { it -> [String: Any] in
+                var o: [String: Any] = ["label": it.label, "note": it.note]
+                if let u = it.used { o["used"] = u }
+                return o
+            }]
+        }
+        let obj: [String: Any] = ["apps": apps, "time": m.usageTime.map { hhmm($0) } ?? "", "loading": m.usageLoading]
+        guard let d = try? JSONSerialization.data(withJSONObject: obj, options: .sortedKeys) else { return }
+        let j = String(decoding: d, as: UTF8.self)
+        guard force || j != lastUsage else { return }
+        lastUsage = j
+        post("{\"fn\":\"usage\",\"args\":[\(j)]}", k: "u")
+    }
+
     /// 会话列表变了：一秒内合并成一次推送
     func sessionsChanged() {
         guard link != nil else { return }
@@ -595,6 +615,7 @@ final class RemoteHub: ObservableObject {
         case "hello":
             pushInfo()
             pushSessions(force: true)
+            pushUsage(force: true)
             if let id = body["sid"] as? String, chat.currentId != id { select(id) }
         case "select":
             select(body["id"] as? String)
@@ -608,6 +629,9 @@ final class RemoteHub: ObservableObject {
             }
             pushInfo()
             notify(title: tr("通知已开启", "Notifications are on"), body: tr("任务结束、等你批准时会在这里提醒", "You’ll be alerted here when a task finishes or needs approval"), sid: nil)
+        case "usage":
+            model?.refreshUsage()
+            pushUsage()
         case "testPush":
             notify(title: tr("测试通知", "Test notification"), body: tr("能看到这条，推送就通了", "If you can see this, push works"), sid: nil)
         default:

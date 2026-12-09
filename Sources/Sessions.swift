@@ -510,7 +510,22 @@ private func agyPreset(_ cid: String) -> String {
     return agyGlobalPreset.isEmpty ? "" : presetName(agyGlobalPreset)
 }
 
+/// 正在等你处理的 Antigravity 会话（原生侧栏的「Needs you」）：本地接口返回的会话摘要里 waitingSteps 不为空。
+/// 值是「等的是不是提问」：等的那一步是提问（ASK_QUESTION）算待回答，其余算待批准。Antigravity 没开时返回空
+private func agyWaiting() -> [String: Bool] {
+    guard let r = agyRPCSync("GetAllCascadeTrajectories", [:], timeout: 2),
+          let ts = r["trajectorySummaries"] as? [String: [String: Any]] else { return [:] }
+    var out: [String: Bool] = [:]
+    for (cid, t) in ts {
+        guard let w = t["waitingSteps"] as? [Any], !w.isEmpty else { continue }
+        let j = (try? JSONSerialization.data(withJSONObject: w)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        out[cid] = j.contains("ASK_QUESTION") || j.contains("askQuestion")
+    }
+    return out
+}
+
 func scanAntigravity() -> [Session] {
+    let waits = agyWaiting()
     let path = home.appendingPathComponent(".gemini/antigravity/conversation_summaries.db").path
     let sql = """
         select conversation_id, title, status, not_fully_idle,
@@ -540,7 +555,7 @@ func scanAntigravity() -> [Session] {
         // 看板汇总临时开的对话，用完就删，不进列表
         if boardScratchTitles.contains(text(1)) { continue }
         let ws = (try? JSONSerialization.jsonObject(with: Data(text(5).utf8)) as? [String])?.first
-        out.append(Session(id: "agy-" + cid, kind: .antigravity, rawId: cid,
+        var one = Session(id: "agy-" + cid, kind: .antigravity, rawId: cid,
                            transcript: home.appendingPathComponent(".gemini/antigravity/brain/\(cid)/.system_generated/logs/transcript_full.jsonl"),
                            app: "Antigravity", title: clean(text(1).isEmpty ? tr("未命名", "Untitled") : text(1)),
                            project: ws.flatMap { URL(string: $0)?.lastPathComponent } ?? "",
@@ -549,7 +564,9 @@ func scanAntigravity() -> [Session] {
                            link: nil, appPath: antigravityAppPath,
                            cwd: ws.flatMap { URL(string: $0)?.path } ?? "", perm: agyPreset(cid),
                            outputAt: Date(timeIntervalSince1970: Double(sqlite3_column_int64(st, 6))),
-                           nativeUnread: agyUnread(cid, modified: Double(sqlite3_column_int64(st, 6)))))
+                           nativeUnread: agyUnread(cid, modified: Double(sqlite3_column_int64(st, 6))))
+        if let asking = waits[cid] { one.waiting = true; one.asking = asking; one.running = true }
+        out.append(one)
     }
     return out
 }
