@@ -858,6 +858,7 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
                                plan: full.plan, model: full.model, hidden: max(0, full.items.count - limit))
             shown.steps = full.steps
             shown.ask = full.ask
+            shown.bg = full.bg
             let j = self.encode(shown)
             let h = j.hashValue
             DispatchQueue.main.async {

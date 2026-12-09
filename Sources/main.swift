@@ -73,7 +73,7 @@ if let i = args.firstIndex(of: "--test-sync"), args.count > i + 2 {
         if model.sessions.contains(where: { $0.id == sid }) { model.selectedId = sid; t.invalidate() }
     }
     Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
-        model.chat.web.evaluateJavaScript("JSON.stringify([S.items.length, (S.items[S.items.length-1]||{}).kind, ((S.items[S.items.length-1]||{}).text||(S.items[S.items.length-1]||{}).verb||'').slice(0,50), (S.items[S.items.length-1]||{}).ts])") { r, e in
+        model.chat.web.evaluateJavaScript("JSON.stringify([S.items.length, (S.items[S.items.length-1]||{}).kind, ((S.items[S.items.length-1]||{}).text||(S.items[S.items.length-1]||{}).verb||'').slice(0,50), (S.items[S.items.length-1]||{}).ts, S.running, S.agyBg, $('progress').className, $('elapsed').textContent])") { r, e in
             let file = model.selected?.transcript?.path ?? "-"
             let m = (try? FileManager.default.attributesOfItem(atPath: file)[.modificationDate] as? Date).map { Int(Date().timeIntervalSince($0)) } ?? -1
             log("sync page=\(r as? String ?? "\(String(describing: e))") file=\((file as NSString).lastPathComponent) fileAge=\(m)s running=\(model.selected?.running ?? false)")
