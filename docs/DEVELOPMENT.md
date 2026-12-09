@@ -187,7 +187,7 @@ GitHub Actions（`.github/workflows/ci.yml`）在每次推送和 PR 上编译一
 
 - **Antigravity**：调它自带的 `agentapi send-message`。
 - **Codex / Claude**：
-  1. 窗口已经是这条会话就不动；否则在后台按应用侧栏里这条会话的按钮。侧栏里找不到时，才退回用直达链接，这时会切一下前台。
+  1. 窗口已经是这条会话就不动；否则在后台按应用侧栏里这条会话的那一行。Claude 的行名是「会话名 + 状态词」（运行中、出现错误、从 X 分叉……），4.16 起行是链接、名字在说明里，旧版是按钮、名字在标题里，带状态词时按行里第一段文字核对会话名。侧栏里找不到时，才退回用直达链接，这时会切一下前台。
   2. 确认窗口标题对上这条会话，而且输入框是空的，不碰你没发的草稿。
   3. 通过辅助功能接口把文字直接写进输入框，核对一致。
   4. 按输入框旁的「发送」按钮。没有可用的发送按钮时，才退回切前台按回车。
@@ -294,7 +294,8 @@ build/Convoy.app/Contents/MacOS/Convoy --test-remote http://localhost:18443 <口
 ## 数据来源
 
 - **Codex**
-  - 记录在 `~/.codex/sessions/**/rollout-*.jsonl`，标题来自 `session_index.jsonl`。
+  - 记录在 `~/.codex/sessions/**/rollout-*.jsonl`。会话长了 Codex 会换新文件接着写（分页历史），文件名变成 `rollout-*-<会话 id>_<分段 id>.jsonl`，所以会话 id 取第一行的 `id`；同一会话有几个文件时用状态库 `state_5.sqlite` 的 threads 表登记的那个。子代理线程（`thread_source` 为 subagent）在 Codex 里挂在父会话下面，不单独列。
+  - 会话名照 Codex 侧栏的规则：threads 表的 `name`；没有就用旧的 `session_index.jsonl`；再没有就用第一条消息（`preview`），空白合成一个空格，超过 60 个字截成 59 个字加「…」。
   - 只列桌面端发起的会话。
   - 模型、强度、权限取最后一条 turn_context：先看文件末尾，找不到再从末尾分段往前找，不整份读。
   - 直达链接：`codex://threads/<id>`。

@@ -291,7 +291,9 @@ private func pasteAndSend(_ app: NSRunningApplication, _ ax: AXUIElement, _ s: S
 
 // MARK: 不切前台：侧栏点选切会话、直接写入输入框、按发送按钮
 
-/// 在应用窗口里找标题对得上这条会话的侧栏按钮（Codex 标题就是会话名；Claude 是“会话名 + 运行中/分叉来源”）
+/// 在应用窗口里找这条会话的侧栏行：Codex 是按钮、名字就是会话名；Antigravity 是链接、名字在说明里；
+/// Claude 的名字是“会话名 + 状态词”（运行中、出现错误、从 X 分叉……），旧版是按钮、4.16 起是链接（名字在说明里），
+/// 带状态词时再核对行里第一段文字就是会话名，免得「A」认成「A B」
 func sidebarButton(_ app: AXUIElement, _ s: Session) -> AXUIElement? {
     let wins = ((axGet(app, kAXWindowsAttribute) as [AXUIElement]?) ?? [])
         .filter { (axGet($0, kAXSubroleAttribute) as String?) == kAXStandardWindowSubrole }
@@ -301,12 +303,12 @@ func sidebarButton(_ app: AXUIElement, _ s: Session) -> AXUIElement? {
         budget -= 1
         guard budget > 0, depth < 80, best == nil else { return }
         let role: String = axGet(e, kAXRoleAttribute) ?? ""
-        if role == kAXButtonRole {
+        if role == kAXButtonRole || role == "AXLink" {
             let t: String = axGet(e, kAXTitleAttribute) ?? ""
-            if t == s.title || t.hasPrefix(s.title + " ") { best = e; return }
+            let d: String = axGet(e, kAXDescriptionAttribute) ?? ""
+            if t == s.title || d == s.title { best = e; return }
+            if t.hasPrefix(s.title + " ") || d.hasPrefix(s.title + " "), claudeSidebarRow(e)?.title == s.title { best = e; return }
         }
-        // Antigravity 侧栏里的会话是链接，名字在说明里
-        if role == "AXLink", (axGet(e, kAXDescriptionAttribute) as String?) == s.title { best = e; return }
         for c in (axGet(e, kAXChildrenAttribute) as [AXUIElement]?) ?? [] { walk(c, depth + 1) }
     }
     for w in wins { walk(w, 0) }

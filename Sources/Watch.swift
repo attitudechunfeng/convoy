@@ -138,7 +138,7 @@ final class ClaudeSidebar {
             }
             return
         }
-        guard role == kAXButtonRole as String, let row = claudeSidebarRow(el) else { return }
+        guard let row = claudeSidebarRow(el) else { return }
         lock.lock()
         let known = rows[appPath]?[row.title] != nil
         let changed = known && rows[appPath]?[row.title] != row.unread

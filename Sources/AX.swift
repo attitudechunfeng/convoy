@@ -157,7 +157,8 @@ private var claudeSidebarCache: [pid_t: AXUIElement] = [:]
 
 private func axClasses(_ el: AXUIElement) -> [String] { (axGet(el, "AXDOMClassList") as [String]?) ?? [] }
 
-/// 侧栏一行：行按钮的名字是“标题 + 状态词”，标题是它下面第一段文字。不是这种按钮就返回 nil
+/// 侧栏一行：行的名字是“标题 + 状态词”（运行中、未读回复、从 X 分叉……），标题是它下面第一段文字。
+/// 旧版 Claude 的行是按钮、名字在标题里；4.16 起是链接、名字在说明里。不是这种行就返回 nil
 func claudeSidebarRow(_ el: AXUIElement) -> (title: String, unread: Bool)? {
     func firstText(_ el: AXUIElement, _ depth: Int) -> String? {
         guard depth < 4 else { return nil }
@@ -167,12 +168,21 @@ func claudeSidebarRow(_ el: AXUIElement) -> (title: String, unread: Bool)? {
         }
         return nil
     }
-    guard let t: String = axGet(el, kAXTitleAttribute), !t.isEmpty, let name = firstText(el, 0), t.hasPrefix(name) else { return nil }
-    let rest = t.dropFirst(name.count)
+    let role: String = axGet(el, kAXRoleAttribute) ?? ""
+    guard role == kAXButtonRole as String || role == "AXLink" else { return nil }
+    let label = [kAXTitleAttribute, kAXDescriptionAttribute].lazy.compactMap { axGet(el, $0) as String? }.first { !$0.isEmpty }
+    guard let label, let name = firstText(el, 0) else { return nil }
+    return claudeRowParse(label: label, first: name)
+}
+
+/// 行名（“标题 + 状态词”）配上行里第一段文字，拆出标题和是否未读；行名不以那段文字开头就不是会话行
+func claudeRowParse(label: String, first name: String) -> (title: String, unread: Bool)? {
+    guard !name.isEmpty, label.hasPrefix(name) else { return nil }
+    let rest = label.dropFirst(name.count)
     return (name.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces), L.claudeUnread.contains { rest.contains($0) })
 }
 
-/// Claude 侧栏每一行是不是挂着未读蓝点：行按钮的名字是“标题 + 状态词”，未读时状态词里有“未读回复”。
+/// Claude 侧栏每一行是不是挂着未读蓝点：行的名字是“标题 + 状态词”，未读时状态词里有“未读回复”。
 /// 返回 标题 → 是否未读；窗口关了、侧栏收起来或读不到行时返回 nil（交给会话表推算）。同名的几行不算
 func claudeSidebarUnread(_ appPath: String) -> [String: Bool]? {
     guard AXIsProcessTrusted(), let app = runningApp(appPath) else { return nil }
@@ -185,7 +195,7 @@ func claudeSidebarUnread(_ appPath: String) -> [String: Bool]? {
     func scanRows(_ el: AXUIElement, _ depth: Int) {
         budget -= 1
         guard budget > 0, depth < 30 else { return }
-        if (axGet(el, kAXRoleAttribute) as String?) == "AXButton", let r = claudeSidebarRow(el) {
+        if let r = claudeSidebarRow(el) {
             if rows[r.title] != nil { dup.insert(r.title) }
             rows[r.title] = r.unread
             return

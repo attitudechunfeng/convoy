@@ -161,7 +161,9 @@ private func cached(_ f: URL, _ m: Date, _ make: () -> Session?) -> Session? {
     return s
 }
 
-// MARK: Codex：~/.codex/sessions/年/月/日/rollout-*-<id>.jsonl，标题在 session_index.jsonl
+// MARK: Codex：~/.codex/sessions/年/月/日/rollout-*-<id>.jsonl，会话名在 state_5.sqlite 的 threads 表
+// 会话长了以后 Codex 换新文件接着写（分页历史）：rollout-*-<会话 id>_<分段 id>.jsonl，第一行的 id 仍是原会话。
+// 所以会话 id 取第一行的 id，同一会话有几个文件时用 threads 表登记的那个（没登记就用最新的）
 
 private func firstLine(_ url: URL) -> Substring {
     guard let h = try? FileHandle(forReadingFrom: url) else { return "" }
@@ -235,8 +237,41 @@ private func codexUnread() -> [String: Bool] {
     return out
 }
 
+/// threads 表里每个会话的名字、第一条消息和登记的记录文件
+private func codexThreads() -> [String: (name: String, preview: String, path: String)] {
+    var out: [String: (name: String, preview: String, path: String)] = [:]
+    var db: OpaquePointer?
+    let path = home.appendingPathComponent(".codex/state_5.sqlite").path
+    guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return out }
+    defer { sqlite3_close(db) }
+    sqlite3_busy_timeout(db, 500)
+    var st: OpaquePointer?
+    guard sqlite3_prepare_v2(db, "select id, coalesce(name, ''), coalesce(preview, ''), coalesce(rollout_path, '') from threads where archived = 0", -1, &st, nil) == SQLITE_OK else { return out }
+    defer { sqlite3_finalize(st) }
+    func col(_ i: Int32) -> String { sqlite3_column_text(st, i).map { String(cString: $0) } ?? "" }
+    while sqlite3_step(st) == SQLITE_ROW { out[col(0)] = (col(1), col(2), col(3)) }
+    return out
+}
+
+/// Codex 侧栏上显示的会话名，照它的规则：有名字用名字；没有就用第一条消息，空白合成一个空格，
+/// 超过 60 个字（按 UTF-16 算）截成前 59 个字加「…」
+func codexDisplayTitle(name: String, preview: String) -> String? {
+    let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !n.isEmpty { return n }
+    let one = preview.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    if one.isEmpty { return nil }
+    let u = Array(one.utf16)
+    if u.count <= 60 { return one }
+    var cut = Array(u.prefix(59))
+    if let last = cut.last, UTF16.isLeadSurrogate(last) { cut.removeLast() }
+    let head = String(decoding: cut, as: UTF16.self)
+    return String(head.reversed().drop(while: { $0.isWhitespace }).reversed()) + "\u{2026}"
+}
+
 func scanCodex(now: Date) -> [Session] {
     let unread = codexUnread()
+    let threads = codexThreads()
+    // 旧版 Codex 把会话名记在 session_index.jsonl，threads 表里没有名字时用它
     var titles: [String: String] = [:]
     if let s = try? String(contentsOf: home.appendingPathComponent(".codex/session_index.jsonl"), encoding: .utf8) {
         for l in s.split(separator: "\n") {
@@ -244,12 +279,14 @@ func scanCodex(now: Date) -> [Session] {
         }
     }
     let files = recentFiles(home.appendingPathComponent(".codex/sessions"), maxDepth: 4, now: now) { $0.pathExtension == "jsonl" }
-    return files.compactMap { f, m in
-        let id = String(f.deletingPathExtension().lastPathComponent.suffix(36))
+    let list: [Session] = files.compactMap { f, m in
         let base = cached(f, m) {
             let p = json(firstLine(f))?["payload"] as? [String: Any]
             // codex exec 这类命令行任务没有窗口，不列
             guard p?["originator"] as? String == "Codex Desktop" else { return nil }
+            // 子代理线程在 Codex 里挂在父会话下面，侧栏不单独列，这里也不列
+            if p?["thread_source"] as? String == "subagent" || (p?["source"] as? [String: Any])?["subagent"] != nil { return nil }
+            let id = (p?["id"] as? String).flatMap { $0.count == 36 ? $0 : nil } ?? String(f.deletingPathExtension().lastPathComponent.suffix(36))
             // 末尾 256KB 里找不到开始/结束标记，说明这一轮已经跑了很长，按在跑算
             var running: Bool?
             var ctx: [String: Any]?
@@ -278,12 +315,25 @@ func scanCodex(now: Date) -> [Session] {
                            perm: perm)
         }
         guard var s = base else { return nil }
+        let id = s.rawId
         // 标题会被改名，不进缓存
-        s.title = clean(titles[id] ?? tr("未命名 ", "Untitled ") + id.prefix(8))
+        let t = threads[id]
+        s.title = clean(codexDisplayTitle(name: t?.name ?? "", preview: "") ?? titles[id]
+                        ?? codexDisplayTitle(name: "", preview: t?.preview ?? "") ?? tr("未命名 ", "Untitled ") + id.prefix(8))
         s.running = s.running && now.timeIntervalSince(m) < staleAfter
         s.nativeUnread = unread[id] ?? false
         return s
     }
+    // 同一会话的几个文件（分页历史）只留一个：threads 表登记的那个，没登记就留最近更新的
+    var best: [String: Session] = [:]
+    for s in list {
+        guard let cur = best[s.rawId] else { best[s.rawId] = s; continue }
+        let reg = threads[s.rawId]?.path
+        let isReg = { (x: Session) in reg != nil && x.transcript?.path == reg }
+        let newer = (s.transcript.flatMap(mtime) ?? s.updated) > (cur.transcript.flatMap(mtime) ?? cur.updated)
+        if isReg(s) || (!isReg(cur) && newer) { best[s.rawId] = s }
+    }
+    return list.filter { best[$0.rawId]?.transcript == $0.transcript }
 }
 
 // MARK: Claude 桌面端：claude-code-sessions/**/local_<id>.json 是会话表，config/sessions/<pid>.json 是活着的进程和忙闲
