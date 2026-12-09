@@ -151,6 +151,11 @@ footer { padding: 0 28px 18px; }
 .ts { font-size: 11px; color: var(--faint); margin-top: 4px; }
 .user .wrap { display: flex; flex-direction: column; align-items: flex-end; max-width: 82%; }
 .user .wrap > div:first-child { background: var(--bubble); border-radius: 16px; padding: 9px 15px; white-space: pre-wrap; word-break: break-word; }
+.user .ub:not(.open) .ut { max-height: 13em; max-height: 8lh; overflow: hidden; }
+.user .ub.over:not(.open) .ut { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 2.4em), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 2.4em), transparent); }
+.user .ubt { display: none; border: 0; background: none; padding: 3px 0 0; margin: 0; font: inherit; font-size: 12.5px; color: var(--muted); cursor: default; }
+.user .ub.over .ubt, .user .ub.open .ubt { display: block; }
+.user .ubt:hover { color: var(--fg); }
 .daysep { display: flex; align-items: center; gap: 10px; color: var(--faint); font-size: 11.5px; margin: 26px 0 8px; }
 .daysep::before, .daysep::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 .fcard { border: 1px solid var(--line); border-radius: 12px; margin: 10px 0 6px; overflow: hidden; background: var(--card); }
@@ -665,7 +670,27 @@ function agyStepHTML(it, live) {
   return `<div class="step agy${open}${has ? '' : ' flat'}" data-id="${esc(it.id)}"><div class="row">${icon}${it.verb ? `<span class="name">${esc(it.verb)}</span>` : ''}<span class="sum${it.mono ? ' mono' : ''}">${esc(it.summary)}</span>${stat}</div>
     ${has ? `<div class="body">${body}</div>` : ''}</div>`;
 }
-const userHTML = (it, k) => `<div class="user"${k ? ` data-k="${esc(it.id)}"` : ''}><div class="wrap"><div>${esc(it.text.trim())}</div><div class="ts">${esc(clock(it.ts))}</div><div class="msgops"><button class="op" data-copy="${esc(it.id)}">${tr('复制', 'Copy')}</button></div></div></div>`;
+// 用户消息：太长的默认只显示前 8 行，底部渐隐，点「展开」看全文（展开状态按消息记住）
+const userHTML = (it, k) => {
+  const open = S.open.has('u:' + it.id);
+  return `<div class="user"${k ? ` data-k="${esc(it.id)}"` : ''}><div class="wrap"><div class="ub${open ? ' open' : ''}" data-ub="${esc(it.id)}"><div class="ut">${esc(it.text.trim())}</div><button class="ubt">${open ? tr('收起', 'Show less') : tr('展开', 'Show more')}</button></div><div class="ts">${esc(clock(it.ts))}</div><div class="msgops"><button class="op" data-copy="${esc(it.id)}">${tr('复制', 'Copy')}</button></div></div></div>`;
+};
+// 量一下哪些用户消息真的超过 8 行：超过的才显示渐隐和「展开」。只量新换上去的；all 时全量（窗口宽度变了）
+function measureUsers(all) {
+  for (const b of $('log').querySelectorAll(all ? '.ub' : '.ub:not([data-m])')) {
+    if (b.classList.contains('open')) { b.dataset.m = '1'; continue; }
+    const t = b.firstElementChild;
+    if (!t.clientHeight) continue;   // 页面还没显示出来，下次再量
+    b.classList.toggle('over', t.scrollHeight > t.clientHeight + 2);
+    b.dataset.m = '1';
+  }
+}
+let measureQueued = false;
+window.addEventListener('resize', () => {
+  if (measureQueued) return;
+  measureQueued = true;
+  requestAnimationFrame(() => { measureQueued = false; measureUsers(true); });
+});
 // Codex「用时」：秒向下取整，零的单位省掉（3分钟、1小时 5秒）
 function cxDur(ms) {
   let s = Math.max(0, Math.floor(ms / 1000));
@@ -890,7 +915,7 @@ function render() {
     if (it.kind === 'user') {
       const d = daySep(it.ts);
       if (d) out.push(`<div class="daysep">${esc(d)}</div>`);
-      out.push(`<div class="user" data-k="${esc(it.id)}"><div class="wrap"><div>${esc(it.text.trim())}</div><div class="ts">${esc(clock(it.ts))}</div><div class="msgops"><button class="op" data-copy="${esc(it.id)}">${tr('复制', 'Copy')}</button></div></div></div>`);
+      out.push(userHTML(it, true));
     }
     else if (it.kind === 'turnend') out.push(turnEndHTML(it));
     // 更早的轮次只留了“用时”，步骤没有载入
@@ -909,6 +934,7 @@ function render() {
     if (S.live.text) out.push(`<div class="asst live" data-k="live">${md(S.live.text).replace(/<\/(p|li|h\d|pre)>\s*$/, '<span class="caret"></span></$1>')}</div>`);
   }
   patchBlocks($('log'), out.length ? (more ? [more, ...out] : out) : [empty]);
+  measureUsers(false);
   for (const pre of $('log').querySelectorAll('pre')) {
     if (!pre.querySelector('.codecopy')) pre.insertAdjacentHTML('beforeend', `<button class="codecopy">${tr('复制', 'Copy')}</button>`);
   }
@@ -979,6 +1005,15 @@ function copied(btn) {
   setTimeout(() => { btn.textContent = old; }, 1400);
 }
 document.addEventListener('click', e => {
+  requestAnimationFrame(() => measureUsers(false));   // 展开折叠区后，里面的用户消息才量得出高度
+  const ubt = e.target.closest('.ubt');
+  if (ubt) {
+    const b = ubt.parentElement, id = 'u:' + b.dataset.ub, open = !b.classList.contains('open');
+    b.classList.toggle('open', open);
+    if (open) S.open.add(id); else { S.open.delete(id); b.classList.add('over'); b.scrollIntoView({ block: 'nearest' }); }
+    ubt.textContent = open ? tr('收起', 'Show less') : tr('展开', 'Show more');
+    return;
+  }
   const ap = e.target.closest('[data-approve]');
   if (ap) { $('approval').querySelectorAll('button').forEach(b => b.disabled = true); post({ type: 'approve', index: +ap.dataset.approve }); return; }
   const cp = e.target.closest('[data-copy]');
