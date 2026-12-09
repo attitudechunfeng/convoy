@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' file:; style-src 'unsafe-inline'; img-src data: blob: file:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' file:; style-src 'unsafe-inline'; font-src 'self' file:; img-src data: blob: file:">
 <title>Convoy</title>
 <style>
 :root {
@@ -179,6 +179,38 @@ footer { padding: 0 28px 18px; }
 .crun.open > .body { display: block; }
 .ccompact { font-size: 12px; color: var(--faint); margin: 8px 0; display: flex; align-items: center; gap: 8px; }
 .ccompact::before, .ccompact::after { content: ""; flex: 1; border-top: 1px dashed var(--line); }
+/* Antigravity 原生样式（AgyView.swift 已分好组）：「用时 X」折叠、合起来的工具组、系统消息卡片、计划 */
+.step.agy .sum { font-family: inherit; font-size: 13px; }
+.step.agy .sum.mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; }
+.step.agy .name { color: var(--muted); font-weight: 400; }
+.step.agy .row:hover .name { color: var(--fg); }
+.step.agy .add { color: #2f9e44; flex: none; font-size: 12px; } .step.agy .del { color: #e03131; flex: none; font-size: 12px; }
+.step.agy.flat .chev { visibility: hidden; }
+.anote { margin: 8px 0; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font-size: 13px; color: var(--muted); }
+.anote > .row { padding: 5px 10px; }
+.anote .sum { font-family: inherit; font-size: 13px; color: var(--fg); }
+.anote > .body { margin: 0 12px 8px 30px; font-size: 13.5px; }
+.anote > .body > :first-child { margin-top: 0; } .anote > .body > :last-child { margin-bottom: 0; }
+.anote.error { border-color: color-mix(in srgb, #e03131 40%, var(--line)); } .anote.error .sum { color: #e03131; }
+.anote.ask > .arow { padding: 7px 12px 2px; color: var(--muted); }
+.anote.ask > .abody { padding: 2px 12px 9px; color: var(--fg); font-size: 13.5px; }
+.anote.ask > .abody > :first-child { margin-top: 0; } .anote.ask > .abody > :last-child { margin-bottom: 0; }
+.planchip { border: 0; background: transparent; color: var(--muted); font-size: 12.5px; display: inline-flex; align-items: center; gap: 5px; padding: 1px 6px; border-radius: 8px; cursor: default; flex: none; }
+.planchip:hover, .planchip.on { background: var(--bubble); color: var(--fg); }
+.plan { border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; margin: 6px 0; font-size: 13.5px; }
+.plan .pi { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; }
+.plan .pi .mk { width: 14px; flex: none; text-align: center; color: var(--faint); }
+.plan .pi.done, .plan .pi.completed { color: var(--muted); } .plan .pi.done .mk, .plan .pi.completed .mk { color: #2f9e44; }
+.plan .pi.in_progress .mk { color: var(--accent); }
+.plan .pi.skipped { color: var(--faint); text-decoration: line-through; }
+.plan .pi.failed .mk { color: #e03131; }
+/* Codex 原生样式（CodexView.swift）：「用时 X ›」、被打断的「活动」、命令展开后的结果行、改动红绿 */
+.cact { font-size: 13.5px; color: var(--faint); margin: 4px 0 6px; }
+.step.agy .body .foot { font-size: 12px; color: var(--faint); margin: 2px 0 8px; }
+pre.diff .dl-add { color: var(--dadd, #2f9e44); } pre.diff .dl-del { color: var(--ddel, #e03131); }
+.steps.cxn > .ghead { gap: 4px; }
+.steps.cxn > .ghead .chev { font-size: 15px; width: 12px; text-align: center; }
+.step.agy.compact .sum { font-family: inherit; }
 @keyframes flashbg { 0%, 30% { background: color-mix(in srgb, var(--accent) 18%, transparent); } 100% { background: transparent; } }
 .flash { animation: flashbg 2.2s ease-out; border-radius: 10px; }
 @keyframes reveal { from { clip-path: inset(0 0 100% 0); opacity: .35; } to { clip-path: inset(0 0 0 0); opacity: 1; } }
@@ -272,10 +304,34 @@ textarea { flex: 1; border: 0; outline: 0; resize: none; background: transparent
   }
 }
 body[data-kind="codex"] { --accent: #0d0d0d; --brand: #0d0d0d; }
-body[data-kind="antigravity"] { --accent: #4285f4; --brand: #3b78e7; }
 @media (prefers-color-scheme: dark) {
   body[data-kind="codex"] { --accent: #ececec; --brand: #ececec; }
-  body[data-kind="antigravity"] { --accent: #8ab4f8; --brand: #8ab4f8; }
+}
+/* Antigravity：照它默认的 onyx 主题配色（浅色 / 深色两套），正文 14px、行高 1.625，用户消息是带细边框的卡片。
+   字体和它默认的一样：正文 Google Sans Flex，代码 Google Sans Code（它从网上加载，Convoy 随包带了拉丁字符的子集，
+   中文照旧落到系统字体） */
+@font-face { font-family: "Google Sans Flex"; src: url("GoogleSansFlex.woff2") format("woff2"); font-weight: 250 850; font-stretch: 92% 100%; font-style: normal; font-display: swap;
+  unicode-range: U+0000-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1EFF, U+2000-22FF, U+2500-257F, U+25A0-25FF, U+2713, U+2717, U+2C60-2C7F, U+A720-A7FF, U+FEFF, U+FFFD; }
+@font-face { font-family: "Google Sans Code"; src: url("GoogleSansCode.woff2") format("woff2"); font-weight: 300 800; font-style: normal; font-display: swap;
+  unicode-range: U+0000-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1EFF, U+2000-22FF, U+2500-257F, U+25A0-25FF, U+2713, U+2717, U+2C60-2C7F, U+A720-A7FF, U+FEFF, U+FFFD; }
+/* 中文：Antigravity 的正文字重是 350 这类中间值。它（Chromium）落到苹方时取最近的一档（350→Light、450→Medium、
+   550→Semibold），WebKit 却会在可变字重的苹方上画出中间粗细，比原生粗一点。这里把苹方各档单独登记，WebKit 也就取整档 */
+@font-face { font-family: "Agy CJK"; src: local("PingFangSC-Thin"); font-weight: 200; unicode-range: U+2E80-33FF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE10-FE1F, U+FE30-FE4F, U+FF00-FFEF, U+20000-3FFFF; }
+@font-face { font-family: "Agy CJK"; src: local("PingFangSC-Light"); font-weight: 300; unicode-range: U+2E80-33FF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE10-FE1F, U+FE30-FE4F, U+FF00-FFEF, U+20000-3FFFF; }
+@font-face { font-family: "Agy CJK"; src: local("PingFangSC-Regular"); font-weight: 400; unicode-range: U+2E80-33FF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE10-FE1F, U+FE30-FE4F, U+FF00-FFEF, U+20000-3FFFF; }
+@font-face { font-family: "Agy CJK"; src: local("PingFangSC-Medium"); font-weight: 500; unicode-range: U+2E80-33FF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE10-FE1F, U+FE30-FE4F, U+FF00-FFEF, U+20000-3FFFF; }
+@font-face { font-family: "Agy CJK"; src: local("PingFangSC-Semibold"); font-weight: 600; unicode-range: U+2E80-33FF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE10-FE1F, U+FE30-FE4F, U+FF00-FFEF, U+20000-3FFFF; }
+@font-face { font-family: "Google Sans Code"; src: url("GoogleSansCode-Italic.woff2") format("woff2"); font-weight: 300 800; font-style: italic; font-display: swap;
+  unicode-range: U+0000-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1EFF, U+2000-22FF, U+2500-257F, U+25A0-25FF, U+2713, U+2717, U+2C60-2C7F, U+A720-A7FF, U+FEFF, U+FFFD; }
+body[data-kind="antigravity"] {
+  --bg: #ffffff; --fg: #0a0a0c; --muted: #71717a; --faint: #8e8e95; --line: rgb(10 10 12 / .07);
+  --bubble: rgb(10 10 12 / .06); --code: rgb(10 10 12 / .038); --card: #ffffff; --accent: #2f75c3; --brand: #2f75c3;
+}
+@media (prefers-color-scheme: dark) {
+  body[data-kind="antigravity"] {
+    --bg: #070708; --fg: #ffffff; --muted: #87888f; --faint: #636470; --line: rgb(255 255 255 / .08);
+    --bubble: rgb(255 255 255 / .075); --code: rgb(255 255 255 / .042); --card: #131317; --accent: #2f71e3; --brand: #2f71e3;
+  }
 }
 body { font: 15.5px/1.7 -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; -webkit-font-smoothing: antialiased; }
 ::selection { background: color-mix(in srgb, var(--accent) 28%, transparent); }
@@ -339,6 +395,60 @@ html.remote pre { white-space: pre-wrap; word-break: break-word; }
 html.remote .box { padding: 8px 8px 6px 12px; }
 html.remote .bar { gap: 2px; }
 html.remote .chip { padding: 3px 6px; max-width: 34vw; overflow: hidden; text-overflow: ellipsis; }
+/* Antigravity 会话的字体、字号（配色在上面 body[data-kind="antigravity"] 里）：放在最后，盖过通用样式。
+   字重和变体照它的 Google Sans 设置：正文 350、宽度 92；加粗 600（Flex 里按 490 画）；斜体用倾斜轴；
+   标题 h1/h2 24/20px、550、圆角 20、宽度 100，h3/h4 18/14px、450、宽度 94；代码用 Google Sans Code 400 */
+body[data-kind="antigravity"] {
+  --gsf-rond: 0; --gsf-slnt: 0; --gsf-wdth: 92; --gsf-bold: 490;
+  font: 350 14px/1.625 "Google Sans Flex", "Google Sans", "Agy CJK", system-ui, -apple-system, "PingFang SC", "Helvetica Neue", sans-serif;
+  font-variation-settings: "ROND" var(--gsf-rond), "slnt" var(--gsf-slnt), "wdth" var(--gsf-wdth); font-variant-ligatures: no-contextual;
+}
+body[data-kind="antigravity"] :is(textarea, button, input) { font-family: inherit; font-weight: inherit; }
+body[data-kind="antigravity"] .asst :is(h1, h2) { --gsf-rond: 20; --gsf-wdth: 100; --gsf-bold: 650; font-weight: 550; margin: 24px 0 8px; letter-spacing: 0;
+  font-variation-settings: "ROND" var(--gsf-rond), "slnt" var(--gsf-slnt), "wdth" var(--gsf-wdth); }
+body[data-kind="antigravity"] .asst :is(h3, h4, h5, h6) { --gsf-rond: 20; --gsf-wdth: 94; --gsf-bold: 650; font-weight: 450; margin: 12px 0 4px; letter-spacing: 0;
+  font-variation-settings: "ROND" var(--gsf-rond), "slnt" var(--gsf-slnt), "wdth" var(--gsf-wdth); }
+body[data-kind="antigravity"] .asst h1 { font-size: 24px; line-height: 1.333; } body[data-kind="antigravity"] .asst h2 { font-size: 20px; line-height: 1.4; }
+body[data-kind="antigravity"] .asst h3 { font-size: 18px; line-height: 1.556; } body[data-kind="antigravity"] .asst h4 { font-size: 14px; line-height: 1.625; }
+body[data-kind="antigravity"] :is(b, strong) { font-weight: 600;
+  font-variation-settings: "ROND" var(--gsf-rond), "slnt" var(--gsf-slnt), "wdth" var(--gsf-wdth), "wght" var(--gsf-bold); }
+body[data-kind="antigravity"] :is(i, em) { --gsf-slnt: -10; font-style: normal;
+  font-variation-settings: "ROND" var(--gsf-rond), "slnt" var(--gsf-slnt), "wdth" var(--gsf-wdth); }
+body[data-kind="antigravity"] .asst, body[data-kind="antigravity"] .cnote { font-size: 14px; line-height: 1.625; letter-spacing: 0; }
+body[data-kind="antigravity"] .user .wrap > div:first-child { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; font-size: 14px; line-height: 1.55; }
+body[data-kind="antigravity"] .ghead, body[data-kind="antigravity"] .crun, body[data-kind="antigravity"] .step.agy .sum, body[data-kind="antigravity"] .anote .sum { font-size: 14px; }
+body[data-kind="antigravity"] .step.agy .sum.mono { font-size: 13px; }
+body[data-kind="antigravity"] .crun > .row .clabel { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+body[data-kind="antigravity"] :is(code, pre, kbd, samp, .step.agy .sum.mono) { font-family: "Google Sans Code", "Agy CJK", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace; font-weight: 400; font-variation-settings: normal; }
+body[data-kind="antigravity"] :is(em, i) :is(code, kbd, samp) { font-style: italic; }
+/* Codex 会话：照它默认主题的配色（浅色 / 深色）和字号：系统字体，正文 14px、行高 1.625，用户气泡圆角 22px，
+   工具行是 40% 的正文色，「用时」是更淡的第三级文字 */
+body[data-kind="codex"] {
+  --bg: #ffffff; --fg: #1a1c1f; --muted: rgba(26,28,31,.695); --faint: rgba(26,28,31,.495); --line: rgba(26,28,31,.078);
+  --bubble: #f4f4f4; --code: rgba(26,28,31,.049); --card: #ffffff; --link: #339cff; --dadd: #00a240; --ddel: #ba2623;
+  font: 14px/1.625 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  body[data-kind="codex"] {
+    --bg: #181818; --fg: #dfdfdf; --muted: rgba(255,255,255,.71); --faint: rgba(255,255,255,.498); --line: rgba(255,255,255,.084);
+    --bubble: #222222; --code: rgba(255,255,255,.052); --card: #222222; --link: #83c3ff; --dadd: #40c977; --ddel: #fa423e;
+  }
+}
+body[data-kind="codex"] .asst, body[data-kind="codex"] .cnote { font-size: 14px; line-height: 1.625; letter-spacing: 0; }
+body[data-kind="codex"] .asst p, body[data-kind="codex"] .cnote p { margin: 14px 0; }
+body[data-kind="codex"] .asst a, body[data-kind="codex"] .cnote a { color: var(--link); }
+body[data-kind="codex"] #log, body[data-kind="codex"] #plan, body[data-kind="codex"] #queued, body[data-kind="codex"] #suggest { max-width: 768px; }
+body[data-kind="codex"] .user .wrap { max-width: 70%; }
+body[data-kind="codex"] .user .wrap > div:first-child { background: var(--bubble); border-radius: 22px; padding: 10px 16px; font-size: 14px; line-height: 1.55; }
+body[data-kind="codex"] .ghead, body[data-kind="codex"] .crun, body[data-kind="codex"] .step.agy .sum { font-size: 14px; }
+body[data-kind="codex"] .step.agy, body[data-kind="codex"] .crun, body[data-kind="codex"] .step.agy .name { color: color-mix(in srgb, var(--fg) 40%, var(--bg)); }
+body[data-kind="codex"] .step.agy .row:hover .sum, body[data-kind="codex"] .crun > .row:hover .clabel { color: var(--fg); }
+body[data-kind="codex"] .steps.cxn > .ghead .gsum { color: var(--faint); }
+body[data-kind="codex"] .step.agy .add, body[data-kind="codex"] .fcard .add { color: var(--dadd); font-size: 13px; }
+body[data-kind="codex"] .step.agy .del, body[data-kind="codex"] .fcard .del { color: var(--ddel); font-size: 13px; }
+body[data-kind="codex"] .step.agy .sum.mono { font-size: 13px; }
+body[data-kind="codex"] code { font-family: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, monospace; font-size: 13px; }
+body[data-kind="codex"] .crun > .row .clabel { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 </style>
 </head>
 <body>
@@ -540,6 +650,96 @@ function codexGroupHTML(g, isLast, tookMs) {
   return `<div class="steps cx${open ? ' open' : ''}" data-cx="${esc(key)}" data-k="${esc(key)}"><div class="ghead">${head}</div><div class="gbody">${segs.join('')}</div></div>`;
 }
 
+// Antigravity：Swift 已按原生规则分好组（AgyView.swift）。fold 是「用时 X」折叠（在跑时展开、不显示这一行），
+// tgroup 是两段文字之间合起来的工具步骤（组名是当前重点或「查看了文件，运行了命令」），notice 是系统消息卡片
+// 改动：+ 行绿、- 行红
+const diffHTML = d => `<pre class="diff"><code>${d.split('\n').map(l => `<span class="${l.startsWith('+') && !l.startsWith('+++') ? 'dl-add' : l.startsWith('-') && !l.startsWith('---') ? 'dl-del' : ''}">${esc(l)}</span>`).join('\n')}</code></pre>`;
+function agyStepHTML(it, live) {
+  const has = !!(it.input || it.output);
+  const open = has && S.open.has(it.id) ? ' open' : '';
+  const icon = (live && !it.done) ? '<span class="spin"></span>' : '<span class="chev">▶</span>';
+  const stat = (it.add != null || it.del != null) ? `${it.add ? `<span class="add">+${it.add}</span>` : ''}${it.del ? `<span class="del">-${it.del}</span>` : ''}` : '';
+  // Codex 的命令展开后底部写结果：成功 / 退出码 N / 已停止
+  const foot = it.cat === 'cmd' && it.text && S.session && S.session.kind === 'codex' ? `<div class="foot">${esc(it.text)}</div>` : '';
+  const body = (it.input ? `<pre><code>${esc(it.input)}</code></pre>` : '') + (it.output ? (it.cat === 'edit' ? diffHTML(it.output) : `<pre><code>${esc(it.output)}</code></pre>`) : '') + foot;
+  return `<div class="step agy${open}${has ? '' : ' flat'}" data-id="${esc(it.id)}"><div class="row">${icon}${it.verb ? `<span class="name">${esc(it.verb)}</span>` : ''}<span class="sum${it.mono ? ' mono' : ''}">${esc(it.summary)}</span>${stat}</div>
+    ${has ? `<div class="body">${body}</div>` : ''}</div>`;
+}
+const userHTML = (it, k) => `<div class="user"${k ? ` data-k="${esc(it.id)}"` : ''}><div class="wrap"><div>${esc(it.text.trim())}</div><div class="ts">${esc(clock(it.ts))}</div><div class="msgops"><button class="op" data-copy="${esc(it.id)}">${tr('复制', 'Copy')}</button></div></div></div>`;
+// Codex「用时」：秒向下取整，零的单位省掉（3分钟、1小时 5秒）
+function cxDur(ms) {
+  let s = Math.max(0, Math.floor(ms / 1000));
+  if (s >= 86400) return tr(`${Math.floor(s / 86400)}天`, `${Math.floor(s / 86400)}d`);
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); s %= 60;
+  const p = [];
+  if (h) p.push(tr(`${h}小时`, `${h}h`));
+  if (m) p.push(tr(`${m}分钟`, `${m}m`));
+  if (s || !p.length) p.push(tr(`${s}秒`, `${s}s`));
+  return p.join(' ');
+}
+// Codex：有最终回复、没被打断的轮次折成「用时 X ›」，默认收起；其余（在跑、被打断、没有最终回复）全部摊开，被打断的顶上一行「活动」
+function cxFoldHTML(it) {
+  const live = !it.done && S.running;
+  const kids = (it.kids || []).map(k => agyRowHTML(k, live)).join('');
+  if (it.name === 'inline') return `<div class="steps cx agy open" data-k="${esc(it.id)}">${it.summary ? `<div class="cact">${esc(it.summary)}</div>` : ''}<div class="gbody">${kids}</div></div>`;
+  const open = S.gstate[it.id] ?? false;
+  return `<div class="steps cx agy cxn${open ? ' open' : ''}" data-cx="${esc(it.id)}" data-k="${esc(it.id)}"><div class="ghead"><span class="gsum">${esc(it.summary)}</span><span class="chev">›</span></div><div class="gbody">${kids}</div></div>`;
+}
+function noticeHTML(it, top) {
+  const k = top ? ` data-k="${esc(it.id)}"` : '';
+  // 提问：问题和你的回答直接摊开
+  if (it.name === 'ask') return `<div class="anote ask"${k}><div class="arow">${esc(it.summary)}</div><div class="abody">${md(it.text)}</div></div>`;
+  const title = it.name === 'error' ? (it.text.split('\n')[0] || it.summary) : it.summary;
+  const body = (it.text && !(it.name === 'error' && !it.text.includes('\n')) ? md(it.text) : '')
+    + (it.input ? `<pre><code>${esc(it.input)}</code></pre>` : '') + (it.output ? `<pre><code>${esc(it.output)}</code></pre>` : '');
+  const open = body && S.open.has(it.id) ? ' open' : '';
+  return `<div class="step anote ${esc(it.name)}${open}${body ? '' : ' flat'}" data-id="${esc(it.id)}"${k}><div class="row"><span class="chev">${body ? '▶' : ''}</span><span class="sum">${esc(title)}</span></div>${body ? `<div class="body">${body}</div>` : ''}</div>`;
+}
+function agyRowHTML(it, live) {
+  if (it.kind === 'note') return `<div class="cnote">${md(it.text)}</div>`;
+  if (it.kind === 'notice') return noticeHTML(it, false);
+  if (it.kind === 'user') return userHTML(it, false);   // Codex：一轮中途插进来的消息
+  if (it.kind === 'compact') return `<div class="step agy flat compact"><div class="row"><span class="chev"></span><span class="sum">${esc(it.text)}</span></div></div>`;
+  if (it.kind === 'tgroup') {
+    const running = live && !it.done;
+    return `<div class="crun${S.open.has(it.id) ? ' open' : ''}" data-id="${esc(it.id)}"><div class="row">${running ? '<span class="spin"></span>' : '<span class="chev">▶</span>'}<span class="clabel">${esc(it.summary)}</span></div>
+      <div class="body">${(it.kids || []).map(k => agyRowHTML(k, live)).join('')}</div></div>`;
+  }
+  return agyStepHTML(it, live);
+}
+// 计划（update_steps）：折起来时是标题行后面的「2/4 步」，点开是清单；在跑时清单放在最新一组前面
+function planCounts(p) {
+  const c = s => p.filter(x => x.status === s).length, sk = c('skipped');
+  return { done: c('done') + c('completed'), total: p.length - sk, skipped: sk, failed: c('failed') };
+}
+function planChipHTML(p, id) {
+  const n = planCounts(p), r = 4.5, c = 2 * Math.PI * r, f = n.total ? n.done / n.total : 0;
+  const t = [n.total ? tr(`${n.done}/${n.total} 步`, `${n.done}/${n.total} steps`) : '', n.failed ? tr(`${n.failed} 个失败`, `${n.failed} failed`) : '',
+    n.skipped ? tr(`${n.skipped} 个跳过`, `${n.skipped} skipped`) : ''].filter(Boolean).join(' · ');
+  return `<button class="planchip${S.gstate['plan:' + id] ? ' on' : ''}" data-plan="${esc(id)}"><svg width="12" height="12" viewBox="0 0 14 14"><circle cx="7" cy="7" r="${r}" fill="none" stroke="currentColor" stroke-opacity=".25" stroke-width="2"/><circle cx="7" cy="7" r="${r}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${(c * (1 - f)).toFixed(2)}" transform="rotate(-90 7 7)"/></svg><span>${esc(t)}</span></button>`;
+}
+function planHTML(p) {
+  const mk = { done: '✓', completed: '✓', in_progress: '●', pending: '○', skipped: '–', failed: '✕' };
+  return `<div class="plan">${p.map(x => `<div class="pi ${esc(x.status)}"><span class="mk">${mk[x.status] || '○'}</span><span>${esc(x.content)}</span></div>`).join('')}</div>`;
+}
+function agyFoldHTML(it) {
+  if (S.session && S.session.kind === 'codex') return cxFoldHTML(it);
+  const kids = it.kids || [], plan = it.plan && it.plan.length ? it.plan : null;
+  if (!it.done && S.running) {
+    const rows = kids.map(k => agyRowHTML(k, true));
+    if (plan) rows.splice(Math.max(0, rows.length - 1), 0, planHTML(plan));
+    return `<div class="steps cx agy open" data-k="${esc(it.id)}"><div class="gbody">${rows.join('')}</div></div>`;
+  }
+  const open = S.gstate[it.id] ?? false;
+  return `<div class="steps cx agy${open ? ' open' : ''}" data-cx="${esc(it.id)}" data-k="${esc(it.id)}"><div class="ghead"><span class="chev">▶</span><span class="gsum">${tr('用时', 'Worked for')} ${esc(took(Math.max(1000, it.took)))}</span>${plan ? planChipHTML(plan, it.id) : ''}</div>${plan && S.gstate['plan:' + it.id] ? planHTML(plan) : ''}<div class="gbody">${kids.map(k => agyRowHTML(k, false)).join('')}</div></div>`;
+}
+function agyTopHTML(it) {
+  if (it.kind === 'fold') return agyFoldHTML(it);
+  if (it.kind === 'notice') return noticeHTML(it, true);
+  if (it.kind === 'note') return `<div class="cnote" data-k="${esc(it.id)}">${md(it.text)}</div>`;
+  return `<div data-k="${esc(it.id)}">${agyRowHTML(it, S.running)}</div>`;
+}
+
 const stepCount = n => tr(`${n} 个步骤`, `${n} ${pl(n, 'step', 'steps')}`);
 function groupHTML(g, isLast, tookMs) {
   if (S.session && S.session.kind === 'codex') return codexGroupHTML(g, isLast, tookMs);
@@ -605,7 +805,7 @@ function turnEndHTML(it) {
   if (it.files && it.files.length) {
     const add = it.files.reduce((a, f) => a + f.add, 0), del = it.files.reduce((a, f) => a + f.del, 0);
     const open = S.open.has(it.id) ? ' open' : '';
-    h += `<div class="fcard${open}" data-fc="${esc(it.id)}"><div class="fh"><span>${tr(`已编辑 ${it.files.length} 个文件`, `Edited ${it.files.length} ${pl(it.files.length, 'file', 'files')}`)}</span><span class="add">+${add}</span><span class="del">-${del}</span></div>
+    h += `<div class="fcard${open}" data-fc="${esc(it.id)}"><div class="fh"><span>${it.files.length === 1 ? tr(`已编辑 ${it.files[0].path.split('/').pop()}`, `Edited ${it.files[0].path.split('/').pop()}`) : tr(`已编辑 ${it.files.length} 个文件`, `Edited ${it.files.length} files`)}</span><span class="add">+${add}</span><span class="del">-${del}</span></div>
       <div class="fl">${it.files.map(f => `<div class="f" title="${esc(f.path)}"><span class="p"><span class="dir">${esc(f.path.split('/').slice(-3, -1).join('/'))}/</span>${esc(f.path.split('/').pop())}</span>${f.kind === 'add' ? `<span>${tr('新建', 'New')}</span>` : f.kind === 'delete' ? `<span>${tr('删除', 'Deleted')}</span>` : ''}<span class="add">+${f.add}</span><span class="del">-${f.del}</span></div>`).join('')}</div></div>`;
   }
   return h + `<div class="endmeta">${esc(clock(it.ts))}</div>`;
@@ -681,7 +881,10 @@ function render() {
   // 一组步骤之后、下一条用户消息之前的 turnend 里记着这一轮用时
   const tookAfter = i => { for (let j = i; j < S.items.length && S.items[j].kind !== 'user'; j++) if (S.items[j].kind === 'turnend') return S.items[j].took; return 0; };
   const flush = (last, i) => { if (g.length) out.push(groupHTML(g, last, tookAfter(i ?? S.items.length))); g = []; };
+  const agy = S.session && S.session.kind === 'antigravity';
   S.items.forEach((it, i) => {
+    // Antigravity、Codex 按原生排好的条目（fold 折叠等）由 Swift 分好组；Codex 的用户消息、回复、轮末卡片仍走下面
+    if ((agy && it.kind !== 'user' && it.kind !== 'assistant') || it.kind === 'fold') { out.push(agyTopHTML(it)); return; }
     if (it.kind === 'tool' || it.kind === 'thinking' || it.kind === 'note' || it.kind === 'compact') { g.push(it); return; }
     flush(false, i);
     if (it.kind === 'user') {
@@ -691,7 +894,7 @@ function render() {
     }
     else if (it.kind === 'turnend') out.push(turnEndHTML(it));
     // 更早的轮次只留了“用时”，步骤没有载入
-    else if (it.kind === 'worked') out.push(`<div class="steps" data-k="${esc(it.id)}"><div class="ghead" title="${tr('更早轮次的步骤没有载入', 'Steps from earlier turns aren’t loaded')}"><span class="chev" style="opacity:.35">▶</span><span class="gsum">${tr('用时', 'Worked for')} ${esc(took(it.took))}</span></div></div>`);
+    else if (it.kind === 'worked') out.push(`<div class="steps" data-k="${esc(it.id)}"><div class="ghead" title="${tr('更早轮次的步骤没有载入', 'Steps from earlier turns aren’t loaded')}"><span class="chev" style="opacity:.35">▶</span><span class="gsum">${tr('用时', 'Worked for')} ${esc(S.session && S.session.kind === 'codex' ? cxDur(it.took) : took(it.took))}</span></div></div>`);
     else out.push(`<div class="asst" data-k="${esc(it.id)}">${md(it.text)}<div class="msgops"><button class="op" data-copy="${esc(it.id)}">${tr('复制', 'Copy')}</button></div></div>`);
   });
   flush(true);
@@ -755,6 +958,12 @@ function updateProgress() {
   else if (last && (last.kind === 'user' || last.kind === 'turnend')) cur = tr('正在思考…', 'Thinking…');
   else if (last && last.kind === 'thinking') cur = tr('思考中…', 'Thinking…');
   else if (last && last.kind === 'note') cur = last.text.split('\n')[0];
+  // Antigravity：在跑的那个折叠里记着当前重点（或正在做的那一步）
+  // Codex：最近一段思考摘要的标题，没有就是「正在思考」
+  if (S.session && (S.session.kind === 'antigravity' || S.items.some(x => x.kind === 'fold'))) {
+    const f = [...S.items].reverse().find(x => x.kind === 'fold' || x.kind === 'user');
+    cur = f && f.kind === 'fold' && !f.done ? (f.text || tr('正在处理…', 'Working…')) : tr('正在思考…', 'Thinking…');
+  }
   $('cur').textContent = cur;
 }
 // “正在运行 · 分:秒”要每秒走一格；只在跑的时候走，停了就不再定时
@@ -788,6 +997,8 @@ document.addEventListener('click', e => {
   if (e.target.closest('[data-more]')) { e.target.closest('[data-more]').textContent = tr('加载中…', 'Loading…'); post({ type: 'more' }); return; }
   const fc = e.target.closest('.fcard .fh');
   if (fc) { const c = fc.parentElement, id = c.dataset.fc; c.classList.toggle('open'); c.classList.contains('open') ? S.open.add(id) : S.open.delete(id); return; }
+  const pc = e.target.closest('[data-plan]');
+  if (pc) { const k = 'plan:' + pc.dataset.plan; S.gstate[k] = !S.gstate[k]; render(); return; }
   const cx = e.target.closest('.steps.cx > .ghead');
   if (cx) { const st = cx.parentElement; st.classList.toggle('open'); S.gstate[st.dataset.cx] = st.classList.contains('open'); return; }
   const cr = e.target.closest('.crun > .row');

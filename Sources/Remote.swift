@@ -125,6 +125,11 @@ final class RelayLink: NSObject, URLSessionDataDelegate {
     init(base: URL, token: String, room: String) {
         self.base = base; self.token = token; self.room = room
         super.init()
+        // 上次读到哪了：重启后接着读，不让中继把收件箱里已经处理过的指令（发送、切模型…）再发一遍
+        if let s = try? String(contentsOf: cursorURL, encoding: .utf8) {
+            let p = s.split(separator: "\n").map(String.init)
+            if p.count == 2, p[0] == room { lastId = p[1] }
+        }
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 40     // 中继每 15 秒发一次心跳；40 秒什么都没收到就当断了，重连
         cfg.timeoutIntervalForResource = 7 * 24 * 3600
@@ -133,6 +138,12 @@ final class RelayLink: NSObject, URLSessionDataDelegate {
         session = URLSession(configuration: cfg, delegate: self, delegateQueue: .main)
         // 睡醒、网络切换后连接多半已经死了，立刻重连，不等超时
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(kick), name: NSWorkspace.didWakeNotification, object: nil)
+    }
+
+    /// 读到的位置存在配置旁边（房间 + 消息编号），换了房间（换新密钥）就作废
+    private var cursorURL: URL { remoteURL.deletingLastPathComponent().appendingPathComponent("remote-cursor") }
+    private func saveCursor() {
+        try? "\(room)\n\(lastId)".write(to: cursorURL, atomically: true, encoding: .utf8)
     }
 
     private func url(_ path: String, _ q: [String: String]) -> URL {
@@ -165,7 +176,8 @@ final class RelayLink: NSObject, URLSessionDataDelegate {
         gen += 1
         task?.cancel()
         buf = Data()
-        var req = URLRequest(url: url("api/events", [:]))
+        // 从没读过（新装、换了密钥）：只要新消息，收件箱里攒着的旧指令不要
+        var req = URLRequest(url: url("api/events", lastId.isEmpty ? ["since": "now"] : [:]))
         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         if !lastId.isEmpty { req.setValue(lastId, forHTTPHeaderField: "Last-Event-ID") }
         onState?(.connecting)
@@ -255,7 +267,7 @@ final class RelayLink: NSObject, URLSessionDataDelegate {
                 let peer = (try? JSONSerialization.jsonObject(with: Data(lines.joined().utf8)) as? [String: Any])?["peer"] as? Bool ?? false
                 onPeer?(peer)
             } else if !lines.isEmpty {
-                if !id.isEmpty { lastId = id }
+                if !id.isEmpty { lastId = id; saveCursor() }
                 onMessage?(lines.joined(separator: "\n"))
             }
         }

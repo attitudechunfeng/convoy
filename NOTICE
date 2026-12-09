@@ -5,3 +5,7 @@ Licensed under the Apache License, Version 2.0. See the LICENSE file.
 
 This product includes marked (https://github.com/markedjs/marked),
 licensed under the MIT License. See Resources/marked-LICENSE.md.
+
+This product includes the Google Sans Flex and Google Sans Code fonts
+(https://github.com/google/fonts), licensed under the SIL Open Font License 1.1.
+See Resources/GoogleSans-OFL.txt.

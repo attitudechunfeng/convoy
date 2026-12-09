@@ -17,6 +17,12 @@ struct Item: Encodable, Equatable {
     var took: Int = 0         // turnend：这一轮用时（毫秒）
     var cat: String = ""      // Codex 步骤类别：read / search / list / cmd / edit / mcp / wait，用来拼原生那种“已读取文件 运行了命令”摘要
     var files: [FileStat] = [] // turnend：这一轮改了哪些文件
+    // 下面几项只有 Antigravity 用（按原生排版，见 AgyView.swift），没有时不进 JSON
+    var kids: [Item]? = nil   // fold（「用时 X」折叠）、tgroup（合起来的工具组）里面的条目
+    var mono: Bool? = nil     // summary 是命令原文，用等宽字
+    var add: Int? = nil       // 编辑步骤的增删行数
+    var del: Int? = nil
+    var plan: [PlanItem]? = nil // fold：这一段里 update_steps 写的计划
 }
 
 /// 一轮里改动的文件：新建 / 修改 / 删除，增删行数
@@ -146,9 +152,9 @@ struct Suggestion: Encodable {
     let actions: [String]
 }
 
-struct PlanItem: Encodable {
+struct PlanItem: Encodable, Equatable {
     let content: String
-    var status: String     // pending / in_progress / completed
+    var status: String     // pending / in_progress / completed（Antigravity 的计划还有 done / skipped / failed）
 }
 
 /// Claude 的 AskUserQuestion：问了、还没回答的那一组问题
@@ -435,9 +441,16 @@ private func readDetailRaw(_ s: Session) -> Detail {
     let lines = tailLines(f, tailBytes)
     var b = Builder()
     switch s.kind {
-    case .codex: if !parseCodexItems(lines, &b) { parseCodex(lines, &b) }
+    case .codex:
+        // 新格式（item_completed）按原生规则分轮、分组（CodexView.swift）；老格式还是平铺
+        if parseCodexItems(lines, &b) { b.items = codexLayout(b.items, running: s.running) } else { parseCodex(lines, &b) }
     case .claude: parseClaude(lines, &b)
-    case .antigravity: parseAntigravity(lines, &b)
+    case .antigravity:
+        // 按原生界面排版（AgyView.swift）：条目已经分好组，不再经过 add 的过滤
+        let r = agyItems(s, lines)
+        b.items = r.items
+        b.steps = r.steps
+        b.model = r.model
     }
     // 后台任务：最近 10 个，在跑的读一下输出文件末尾
     var tasks = b.taskOrder.suffix(10).compactMap { b.tasks[$0] }
@@ -530,8 +543,11 @@ private func parseCodexItems(_ lines: [Substring], _ b: inout Builder) -> Bool {
                 let input = p["input"] as? String ?? p["arguments"] as? String ?? ""
                 let args = (try? JSONSerialization.jsonObject(with: Data(input.utf8)) as? [String: Any]) ?? [:]
                 let (verb, target) = name == "exec" || name == "js" ? codexScriptLabel(name == "js" ? str(args, "code") : input) : label(name, args)
-                var item = Item(id: cid, kind: "tool", name: name, verb: verb, summary: target, input: cut(input), done: false, ts: ts)
-                item.cat = verb == V.wait || verb == V.waitBackground ? "wait" : verb == V.editFile ? "edit" : "cmd"
+                // 原生不显示 sleep、等待
+                if verb == V.wait || verb == V.waitBackground { break }
+                var item = Item(id: cid, kind: "tool", verb: "", summary: target.isEmpty ? verb : target, input: cut(input), done: false, ts: ts)
+                item.cat = verb == V.editFile ? "edit" : "cmd"
+                item.mono = true
                 pending[cid] = item
                 pendingOrder.append(cid)
             case "function_call_output", "custom_tool_call_output":
@@ -544,6 +560,10 @@ private func parseCodexItems(_ lines: [Substring], _ b: inout Builder) -> Bool {
         switch p["type"] as? String {
         case "task_started":
             turnFiles = [:]; fileOrder = []
+            b.add(Item(id: "start-\(p["turn_id"] ?? ts)", kind: "turnstart", text: "x", ts: ts))
+        case "turn_aborted":
+            any = true
+            b.add(Item(id: "abort-\(p["turn_id"] ?? ts)", kind: "turnabort", text: "x", ts: ts))
         case "task_complete":
             any = true
             let ms = (p["duration_ms"] as? Int) ?? Int((p["duration_ms"] as? String) ?? "") ?? 0
@@ -561,71 +581,97 @@ private func parseCodexItems(_ lines: [Substring], _ b: inout Builder) -> Bool {
             case "AgentMessage":
                 // ::browser-complete{…} 这类是给 Codex 界面的指令，不显示
                 let t = text(it["content"]).split(separator: "\n").filter { !$0.hasPrefix("::") }.joined(separator: "\n")
-                b.add(Item(id: id, kind: it["phase"] as? String == "commentary" ? "note" : "assistant", text: t, ts: ts))
+                // 过程说明、异步发给你的消息留在工作区里；最终回复（final_answer，老版本没有 phase）放外面
+                let inside = it["phase"] as? String == "commentary" || it["delivery"] as? String == "async"
+                b.add(Item(id: id, kind: inside ? "note" : "assistant", text: t, ts: ts))
             case "Reasoning":
                 b.add(Item(id: id, kind: "thinking", text: ((it["summary_text"] as? [String]) ?? []).joined(separator: "\n"), ts: ts))
             case "CommandExecution":
-                let cmd = (it["command"] as? [String])?.last ?? ""
+                // parsed_cmd 是 Codex 自己对命令的拆分：每个动作一行（read 读文件 / search 搜索 / list_files 列目录 / 其余算命令）
+                let full = (it["command"] as? [String])?.last ?? ""
                 let out = it["aggregated_output"] as? String ?? it["output"] as? String ?? ""
-                // parsed_cmd 是 Codex 自己对命令的分类：read 读文件 / search 搜索 / list_files 列目录 / unknown 其他命令
-                let acts = (it["parsed_cmd"] as? [[String: Any]]) ?? []
-                let types = acts.compactMap { $0["type"] as? String }
-                let cat = types.isEmpty || types.contains("unknown") ? "cmd"
-                    : types.allSatisfy { $0 == "read" } ? "read" : types.contains("search") ? "search" : types.contains("list_files") ? "list" : "cmd"
-                let verb = ["read": tr("读取", "Read"), "search": tr("搜索", "Search"), "list": tr("浏览文件", "Browse files"), "cmd": V.runCommand][cat]!
-                let target = cat == "read" ? acts.compactMap { $0["name"] as? String }.joined(separator: tr("、", ", ")) : firstLine(cmd)
-                var item = Item(id: id, kind: "tool", name: "exec_command", verb: verb, summary: target,
-                                input: cut(cmd), output: cut(out), ts: ts)
-                item.cat = cat
-                b.add(item)
+                let st = it["status"] as? String ?? "completed"
+                let dur = it["duration"] as? [String: Any]
+                let ms = ((dur?["secs"] as? Int) ?? 0) * 1000 + ((dur?["nanos"] as? Int) ?? 0) / 1_000_000
+                var acts = (it["parsed_cmd"] as? [[String: Any]]) ?? []
+                if acts.isEmpty || st == "declined" { acts = [["type": "unknown", "cmd": full]] }
+                for (i, a) in acts.enumerated() {
+                    b.add(codexCmdRow(id: "\(id):\(i)", act: a, full: full, output: cut(out), status: st, exit: it["exit_code"] as? Int, ms: ms, ts: ts))
+                }
             case "FileChange":
-                var diffs: [String] = []
-                var names: [String] = []
-                for (path, raw) in (it["changes"] as? [String: Any]) ?? [:] {
-                    let ch = raw as? [String: Any] ?? [:]
+                // 每个文件一行：已编辑 / 已创建 / 已删除 + 文件名 + 增删行数，点开看改动
+                let changes = (it["changes"] as? [String: Any]) ?? [:]
+                for path in changes.keys.sorted() {
+                    let ch = changes[path] as? [String: Any] ?? [:]
                     let kind = ch["type"] as? String ?? "update"
+                    let content = ch["content"] as? String ?? ""
+                    let rows = content.split(separator: "\n", omittingEmptySubsequences: false)
+                    let lines = rows.count - (content.hasSuffix("\n") ? 1 : 0)
                     var add = 0, del = 0
-                    if kind == "add" {
-                        add = (ch["content"] as? String ?? "").split(separator: "\n", omittingEmptySubsequences: false).count
-                    } else if let d = ch["unified_diff"] as? String {
+                    var diff = ""
+                    if kind == "add" { add = max(0, lines); diff = rows.map { "+" + $0 }.joined(separator: "\n") }
+                    else if kind == "delete" { del = max(0, lines) }
+                    else if let d = ch["unified_diff"] as? String {
+                        diff = d
                         for line in d.split(separator: "\n") {
                             if line.hasPrefix("+") && !line.hasPrefix("+++") { add += 1 }
                             if line.hasPrefix("-") && !line.hasPrefix("---") { del += 1 }
                         }
-                        diffs.append("--- \(path)\n" + d)
                     }
                     if turnFiles[path] == nil { fileOrder.append(path); turnFiles[path] = FileStat(path: path, kind: kind, add: 0, del: 0) }
                     turnFiles[path]!.add += add
                     turnFiles[path]!.del += del
                     if kind == "delete" { turnFiles[path]!.kind = "delete" }
-                    names.append(base(path))
+                    let dest = (ch["move_path"] as? String).map(base) ?? base(path)
+                    var item = Item(id: "\(id):\(path)", kind: "tool", name: path,
+                                    verb: kind == "add" ? tr("已创建", "Created") : kind == "delete" ? tr("已删除", "Deleted") : tr("已编辑", "Edited"),
+                                    summary: dest, output: cut(diff), ts: ts)
+                    item.cat = "edit"
+                    item.add = add; item.del = del
+                    item.done = it["status"] as? String != "inProgress"
+                    b.add(item)
                 }
-                var item = Item(id: id, kind: "tool", name: "apply_patch", verb: V.editFile,
-                                summary: names.count > 1 ? tr("\(names[0]) 等 \(names.count) 个", "\(names[0]) and \(names.count - 1) more") : names.first ?? "",
-                                input: cut(diffs.joined(separator: "\n\n")), ts: ts)
-                item.cat = "edit"
-                b.add(item)
             case "McpToolCall":
                 let args = it["arguments"] as? [String: Any] ?? [:]
                 let result = text((it["result"] as? [String: Any])?["content"])
                 let tool = it["tool"] as? String ?? "mcp"
-                let fallback = tool.contains("search") ? tr("搜索网页", "Search web") : tool.contains("image") ? tr("生成图片", "Generate image") : tool
-                var item = Item(id: id, kind: "tool", name: tool,
-                                verb: str(args, "title").isEmpty ? fallback : str(args, "title"),
-                                // 集成的名字：电脑操作类插件写“电脑操作”，其他用 MCP 服务名
-                                summary: (it["pluginId"] as? String ?? "").contains("computer-use") ? tr("电脑操作", "Computer use") : (it["server"] as? String ?? tr("集成", "Integration")),
-                                input: cut(pretty(args)), output: cut(result), ts: ts)
-                item.cat = "mcp"
+                let server = it["server"] as? String ?? ""
+                // update_running_summary 是给界面换阶段名的，原生不显示
+                if server == "codex_app", tool == "update_running_summary" { break }
+                var item = Item(id: id, kind: "tool", input: cut(pretty(args)), output: cut(result), ts: ts)
+                let human = tool.split(separator: "_").joined(separator: " ").capitalizedFirst
+                if server == "codex_apps", tool.contains("search") {
+                    // 搜索网页
+                    let q = str(args, "query", "q").isEmpty ? (((args["search_query"] as? [[String: Any]])?.first?["q"] as? String) ?? "") : str(args, "query", "q")
+                    item.cat = "web"
+                    item.summary = q.isEmpty ? tr("已搜索网页", "Searched the web") : tr("已搜索网页 ：\(q)", "Searched the web for \(q)")
+                } else if server == "codex_app" {
+                    // Codex 自己的工具（等其他会话、读会话…）：显示工具名
+                    item.cat = "tool"; item.summary = human
+                } else {
+                    item.cat = "mcp"
+                    // 集成的名字：电脑操作类插件写“电脑操作”，其他用 MCP 服务名
+                    item.name = (it["pluginId"] as? String ?? "").contains("computer-use") ? tr("电脑操作", "Computer use") : server
+                    item.summary = str(args, "title").isEmpty ? human : str(args, "title")
+                }
+                b.add(item)
+            case "ImageView":
+                var item = Item(id: id, kind: "tool", ts: ts)
+                item.cat = "image"
+                b.add(item)
+            case "SubAgentActivity":
+                let path = it["agent_path"] as? String ?? ""
+                let name = (path.split(separator: "/").last.map(String.init) ?? "agent").replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ").capitalizedFirst
+                let k = it["kind"] as? String ?? ""
+                let what = ["started": tr("开始工作", "started working"), "interacted": tr("已更新", "updated"), "completed": tr("已完成", "finished"),
+                            "interrupted": tr("已中断", "interrupted"), "failed": tr("未成功", "failed")][k] ?? k
+                var item = Item(id: id, kind: "tool", summary: "\(name) \(what)", ts: ts)
+                item.cat = "agent"
                 b.add(item)
             case "Extension":
-                if it["kind"] as? String == "clock.sleep" {
-                    let ms = (it["durationMs"] as? Int) ?? 0
-                    var item = Item(id: id, kind: "tool", name: "sleep", verb: V.wait, summary: tr("\(ms / 1000) 秒", "\(ms / 1000)s"), ts: ts)
-                    item.cat = "wait"
-                    b.add(item)
-                }
+                break   // sleep 之类原生不显示
             case "ContextCompaction":
-                b.add(Item(id: id, kind: "compact", text: tr("上下文已自动压缩", "Context auto-compacted"), ts: ts))
+                b.add(Item(id: id, kind: "compact", text: tr("上下文已自动压缩", "Context automatically compacted"), ts: ts))
             default: break
             }
         default: break
@@ -785,49 +831,7 @@ func agyPushedMessages(_ content: String) -> [String] {
     }
 }
 
-// MARK: Antigravity：每一步一行；模型那步带 tool_calls，后面的 GENERIC 步骤依次是这些调用的结果
-
-private func parseAntigravity(_ lines: [Substring], _ b: inout Builder) {
-    var pending: [String] = []
-    for l in lines {
-        guard let o = json(l) else { continue }
-        let step = "\(o["step_index"] ?? "")"
-        if let n = Int(step) { b.steps = max(b.steps, n + 1) }
-        let ts = o["created_at"] as? String ?? ""
-        let content = o["content"] as? String ?? ""
-        switch o["type"] as? String {
-        case "USER_INPUT":
-            // 正文包在 <USER_REQUEST> 里，后面跟着系统附加的元数据
-            var text = content
-            if let r = content.range(of: "<USER_REQUEST>"), let e = content.range(of: "</USER_REQUEST>") {
-                text = String(content[r.upperBound..<e.lowerBound])
-            }
-            b.add(Item(id: step, kind: "user", text: text, ts: ts))
-        case "PLANNER_RESPONSE":
-            // gemini-4-neon-high → Gemini 4 Neon High
-            if let m = o["model"] as? String {
-                b.model = m.split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
-            }
-            if let t = o["thinking"] as? String { b.add(Item(id: step + "#think", kind: "thinking", text: t, ts: ts)) }
-            b.add(Item(id: step, kind: "assistant", text: content, ts: ts))
-            for (i, t) in ((o["tool_calls"] as? [[String: Any]]) ?? []).enumerated() {
-                let args = t["args"] as? [String: Any] ?? [:]
-                let id = "\(step)#tool\(i)"
-                let name = t["name"] as? String ?? "tool"
-                let (verb, target) = label(name, args)
-                b.add(Item(id: id, kind: "tool", name: name, verb: verb,
-                           summary: target, input: cut(pretty(args)), done: false, ts: ts))
-                pending.append(id)
-            }
-        case "GENERIC":
-            guard !pending.isEmpty, o["status"] as? String != "RUNNING" else { continue }
-            b.output(pending.removeFirst(), content)
-        case "SYSTEM_MESSAGE":
-            // 别的会话或 Convoy 通过接口发来的消息：当提问显示
-            for (i, t) in agyPushedMessages(content).enumerated() {
-                b.add(Item(id: "\(step)#msg\(i)", kind: "user", text: t, ts: ts))
-            }
-        default: break
-        }
-    }
+extension String {
+    /// 首字母大写，其余不动（get_issue → Get issue）
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }

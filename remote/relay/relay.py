@@ -48,6 +48,9 @@ STATIC = {
     "/chat.html": ("chat.html", "text/html; charset=utf-8"),
     "/marked.umd.js": ("marked.umd.js", "text/javascript; charset=utf-8"),
     "/markdown.js": ("markdown.js", "text/javascript; charset=utf-8"),
+    "/GoogleSansFlex.woff2": ("GoogleSansFlex.woff2", "font/woff2"),
+    "/GoogleSansCode.woff2": ("GoogleSansCode.woff2", "font/woff2"),
+    "/GoogleSansCode-Italic.woff2": ("GoogleSansCode-Italic.woff2", "font/woff2"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
     "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
@@ -361,7 +364,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-cache")
+        # 字体不会常变，让手机缓存 30 天；页面和脚本每次都要最新的
+        self.send_header("Cache-Control", "public, max-age=2592000" if ctype.startswith("font/") else "no-cache")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         if name == "sw.js":
@@ -506,7 +510,10 @@ class Handler(BaseHTTPRequestHandler):
         box = room.inbox[role]
         last = self.headers.get("Last-Event-ID") or p.get("since", "")
         since = 0
-        if ":" in last:
+        if last == "now":
+            # 客户端从没读过（新装、换了密钥）：只要从现在起的新消息，攒着的旧指令不补发
+            since = box.seq
+        elif ":" in last:
             ep, _, n = last.partition(":")
             if ep == box.epoch and n.isdigit():
                 since = int(n)

@@ -848,7 +848,9 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
             // 手机上工具的输入输出只留开头一段，省流量
             if phone {
                 func cut(_ t: String) -> String { t.count > 3000 ? String(t.prefix(3000)) + "\n…" : t }
-                items = items.map { var it = $0; it.input = cut(it.input); it.output = cut(it.output); return it }
+                // Antigravity 的折叠、工具组里还套着步骤，一起截
+                func trim(_ it: Item) -> Item { var it = it; it.input = cut(it.input); it.output = cut(it.output); it.kids = it.kids?.map(trim); return it }
+                items = items.map(trim)
             }
             var shown = Detail(items: items, tasks: full.tasks, suggestion: full.suggestion,
                                plan: full.plan, model: full.model, hidden: max(0, full.items.count - limit))

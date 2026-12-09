@@ -41,6 +41,19 @@ check('图片说明里的引号', render('![x" onerror="alert(1)](https://exampl
   '<img src="https://example.com/a.png" alt="x&quot; onerror=&quot;alert(1)">');
 check('原始 HTML 转义', render('<script>alert(1)</script>'), '&lt;script&gt;alert(1)&lt;/script&gt;');
 
+// 中文旁边的加粗：照 remark-cjk-friendly 的规则放宽
+check('右括号后接中文', render('**全量（含 A）**全量'), '<strong>全量（含 A）</strong>全量');
+check('中文后接左括号', render('这是**（注意）**的'), '这是<strong>（注意）</strong>的');
+check('中文里的弯引号', render('中文**“引用”**中文'), '中文<strong>“引用”</strong>中文');
+check('句号收尾', render('**先做这个。**然后'), '<strong>先做这个。</strong>然后');
+check('单星号斜体', render('看*（这里）*的'), '看<em>（这里）</em>的');
+check('英文照标准不变', render('a**(b)**c'), 'a**(b)**c');
+check('英文普通加粗', render('**bold** text'), '<strong>bold</strong> text');
+check('代码里不留标记', render('`x）**y`'), '<code>x）**y</code>');
+check('转义的星号', render('\\*\\*（a）\\*\\*b'), '**（a）**b');
+check('列表不受影响', marked.parse('* 一（a）\n* 二').includes('<li>一（a）</li>'), true);
+check('代码块不留标记', marked.parse('```\n好）**的\n```').includes('好）**的'), true);
+
 check('safeUrl 去掉空白再判断', safeUrl(' javascript:alert(1)', false), null);
 check('safeUrl 换行', safeUrl('java\nscript:alert(1)', false), null);
 check('safeUrl https', safeUrl('https://e.com/a b', false), 'https://e.com/a%20b');

@@ -51,7 +51,7 @@ private func sendAntigravity(_ s: Session, _ text: String) async throws {
 }
 
 /// 最新的那个 hub 文件里的端口和 csrf 令牌
-private func agyHub() throws -> (port: Int, csrf: String) {
+func agyHub() throws -> (port: Int, csrf: String) {
     let daemon = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/antigravity/daemon")
     let notRunning = SendError(message: tr("Antigravity 没在运行", "Antigravity isn’t running"))
     // 端口会随重启变，取最新的那个

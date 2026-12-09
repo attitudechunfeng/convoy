@@ -1,6 +1,7 @@
-// Convoy 手机端的后台脚本：收推送、点通知打开对应会话；页面文件网络优先，断网时用缓存先打开
+// Convoy 手机端的后台脚本：收推送、点通知打开对应会话；页面文件网络优先，断网时用缓存先打开；字体缓存优先
 const CACHE = 'convoy-v1';
-const SHELL = ['/', '/app.js', '/chat.html', '/marked.umd.js', '/markdown.js', '/manifest.webmanifest', '/icon-180.png'];
+const SHELL = ['/', '/app.js', '/chat.html', '/marked.umd.js', '/markdown.js', '/manifest.webmanifest', '/icon-180.png',
+  '/GoogleSansFlex.woff2', '/GoogleSansCode.woff2'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).catch(() => {}));
@@ -12,6 +13,14 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin || u.pathname.startsWith('/api/')) return;
+  // 字体先用缓存，没有再下载
+  if (u.pathname.endsWith('.woff2')) {
+    e.respondWith(caches.match(e.request).then(hit => hit || fetch(e.request).then(r => {
+      if (r.ok) { const c = r.clone(); caches.open(CACHE).then(cache => cache.put(e.request, c)); }
+      return r;
+    })));
+    return;
+  }
   e.respondWith(
     fetch(e.request).then(r => {
       if (r.ok) { const c = r.clone(); caches.open(CACHE).then(cache => cache.put(e.request, c)); }

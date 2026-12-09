@@ -114,18 +114,25 @@ GitHub Actions（`.github/workflows/ci.yml`）在每次推送和 PR 上编译一
 
 ## 右栏：对话
 
-是一个网页视图，用 marked 渲染 Markdown，跟随系统深浅色。配色参照 Claude：浅色是暖白底、暖灰线，深色是暖炭灰；主按钮跟着各应用的主色（Claude 橙、Codex 黑白、Antigravity 蓝）。左栏底色也用同一套暖色。
+是一个网页视图，用 marked 渲染 Markdown，跟随系统深浅色。加粗按 Antigravity 用的 remark-cjk-friendly 放宽：`**` 紧挨中文标点、另一侧是中文时也算数（标准规则下「**全量（含 A）**全量」不加粗），做法见 `markdown.js`。Claude 会话的配色参照 Claude：浅色是暖白底、暖灰线，深色是暖炭灰，主按钮是 Claude 橙；Codex、Antigravity 会话换成各自原生的配色和字号（见下）。左栏底色用 Claude 那套暖色。
 
-- **Codex 对齐原生**：按它记录里的 `item_completed` 事件解析，用的是和原生界面同一份数据。
-  - 整轮工作折成一行「用时 22m 33s」，只露出最终回复；正在跑的那一轮默认展开。
-  - 展开后，过程说明是正文；两段说明之间的工具调用合成一行，按 Codex 自己对命令的分类（parsed_cmd）写成「已读取文件 运行了命令」「已使用 电脑操作」这类，点开才是每一步；思考摘要不显示；压缩上下文显示为「上下文已自动压缩」。
-  - 命令显示实际执行的那一行，MCP 调用显示它自带的标题。
-  - 回复后面有「已编辑 N 个文件 +a −b」卡片，点开看文件列表。
+- **Codex 对齐原生**（`CodexView.swift`）：按它记录里的 `item_completed` 事件解析，用的是和原生界面同一份数据，规则照 Codex 桌面版自己的界面代码。
+  - 一轮是：用户消息、工作区、最终回复（phase final_answer）、「已编辑 N 个文件 +a −b」卡片（只有一个文件时写文件名）。
+  - 工作区只有在已经出了最终回复、这一轮也没被打断时，才折成「用时 3分钟 5秒 ›」并默认收起；时长取 task_complete，秒向下取整、零的单位省掉。正在跑（还没出最终回复）、被打断、没有最终回复的轮次全部摊开，被打断的顶上写「活动」。
+  - 工作区里，过程说明（commentary）是正文；两段说明之间连续的工具调用合成一组，组名按固定顺序拼：集成、加载工具、调用工具、编辑文件、读取文件、命令、搜索网页，都不带数字，中文之间不加分隔（「编辑了文件读取文件运行了命令」）。一组只有一项时直接显示那一项，命令写成「已在 2秒 内运行 …」。
+  - 命令按 Codex 自己的拆分（parsed_cmd）每个动作一行：「已读取 x」「已在 path 中搜索“q”」「已列出 path 中的文件」，其余命令显示命令原文（失败的写「命令执行失败（…）」），点开是 `$ 命令`、输出和「成功 / 退出码 N / 已停止」。改文件每个文件一行，点开看改动。
+  - 思考、sleep、update_running_summary 不显示；在跑时底部显示最近一段思考摘要的标题，没有就是「正在思考」。上下文压缩是一行「上下文已自动压缩」。
+  - 配色照它默认主题（浅色白底、深色 #181818），系统字体，正文 14px、行高 1.625，工具行是 40% 的正文色，用户气泡圆角 22px。
   - 用户消息和每轮结束都标时间，跨天有日期分隔线。
+- **Antigravity 对齐原生**（`AgyView.swift`）：读它本地服务里的完整步骤（`GetCascadeTrajectorySteps`，和原生界面同一份数据，带执行编号、完成时间、服务器给的步骤标题），按原生规则排版。
+  - 每次执行开头的系统消息（定时器到点、别的会话发来的消息）和文字露在外面，最后的回复也露在外面；中间折成一行「用时 X」，正在跑的那次展开、不显示这一行。自动接着跑、开头没有新消息的执行并进上一个折叠。
+  - 折叠里，两段文字之间连续的工具步骤合成一组：组名是 update_focus 写的当前重点，没有就概括成「查看了文件，运行了命令，编辑了文件」（原生不带数字）；只有一条命令的不合组。
+  - 每一步用服务器给的标题（「查看 a.md#L1-120」「编辑 x.py +8 -7」「定时 5m」），命令有模型写的说明就显示说明，没有才显示命令原文。update_steps 变成折叠行后面的「2/4 步」计划卡片。思考过程不显示（原生默认也不显示，设置里选 Verbose 才有）。
+  - 已完成的步骤缓存起来，之后只重取没完成的和新增的；只取末尾约 900 步，再早的轮次只显示提问和回复。Antigravity 没开时退回读记录文件，执行按用户输入和系统消息自己切。
+  - 配色照它默认的 onyx 主题（浅色白底、深色近黑底、Antigravity 蓝），正文 14px、行高 1.625，用户消息是细边框卡片。字体和它默认的一样：正文 Google Sans Flex（字重 350、宽度 92，加粗按 490 画，h1/h2 圆角 20），代码 Google Sans Code；它自己联网加载，Convoy 随包带了拉丁字符子集（`Resources/*.woff2`，OFL 许可）。中文落到苹方，按 Chromium 的取法取整档（350→Light、450→Medium、550→Semibold），否则 WebKit 会在可变字重的苹方上画出中间粗细。
 - **时间**：全应用按系统时区显示（`Zone.swift` 的 `appZone`，从 `/etc/localtime` 读；聊天页由 Swift 注入 `window.AD_TZ`），不受 `TZ` 环境变量影响：从终端带着 `TZ` 启动时 `TimeZone.current` 会跟着变，显示的时间就和系统时钟对不上。系统时区在运行中变了（出差、改设置）会收到 `NSSystemTimeZoneDidChange`，`appZone` 重新读，聊天页由 Swift 调 `AD.setTimezone` 原地换时区、重画时间（不重新加载，草稿和附件都留着）。
-- **步骤**
+- **步骤（Claude）**：Codex、Antigravity 按各自原生的规则（见上），Claude 是这样：
   - 连续的工具调用和思考默认折叠成一行摘要，比如“已处理 2 分 · 6 个步骤 · 运行命令 ×4、读取 ×2”。
-  - Codex 的过程说明也收在里面，只露出最终回复。
   - 步骤用“运行命令 xxx”“读取 文件名”这类说法，原始参数要展开后才看到。
 - **运行中**：最后一组显示转圈和当前步骤，下面露出最新一条过程说明，底部显示已运行时长。进度图标和主色按应用区分：Claude 是橙色 ✻，Codex 是黑白圆环，Antigravity 是蓝紫渐变 ✦。
 - **任务清单**：Claude 的 update_plan / TodoWrite 还原成勾选列表，正在做的一项转圈。会话已经停了、清单里还有“进行中”的一项（这一轮没收尾就结束了，定时巡检常这样）时不再转圈，标成半实心圆和「停在这一步」，标题写「这一轮没做完就停了」。
@@ -266,7 +273,7 @@ Claude 用 AskUserQuestion 向你提问时（原应用里是一张带选项的�
 - Mac 收到 `revoked`、`replaced` 或 403 时停止重连，在面板里说明原因，改了设置再连。
 - Convoy 是开源的，改代码可以伪造硬件标识；这里能保证的是一个授权同一时间只有一台 Mac 能用。
 
-**部署**：`remote/deploy.sh root@服务器 [端口，默认 8443]`。它把中继、手机网页（`remote/web` 加上 `chat.html`、`marked.umd.js`、`markdown.js`）打包传到 `/opt/convoy-relay`，第一次部署时生成主人口令（`/etc/convoy-relay/token`），装成 systemd 服务 `convoy-relay`，开着 ufw 时放行这个端口。设 `CONVOY_LE_AGREE=1`（同意 Let's Encrypt 订户协议）时，用 `acme_ip.py` 给服务器 IP 申请 Let's Encrypt 短期证书（IP 证书只有 6 天有效的），加定时任务 `convoy-relay-cert.timer` 每 12 小时检查、剩不到 3 天就续；验证用 http-01，要用到 80 端口，开着 ufw 时只在验证那几秒临时放行。`acme_ip.py --staging` 走 Let's Encrypt 的测试环境，用来演练。重新部署会保留口令和授权名单。改了 `chat.html` 也要重新部署，手机才用得上。
+**部署**：`remote/deploy.sh root@服务器 [端口，默认 8443]`。它把中继、手机网页（`remote/web` 加上 `chat.html`、`marked.umd.js`、`markdown.js` 和字体文件）打包传到 `/opt/convoy-relay`，第一次部署时生成主人口令（`/etc/convoy-relay/token`），装成 systemd 服务 `convoy-relay`，开着 ufw 时放行这个端口。设 `CONVOY_LE_AGREE=1`（同意 Let's Encrypt 订户协议）时，用 `acme_ip.py` 给服务器 IP 申请 Let's Encrypt 短期证书（IP 证书只有 6 天有效的），加定时任务 `convoy-relay-cert.timer` 每 12 小时检查、剩不到 3 天就续；验证用 http-01，要用到 80 端口，开着 ufw 时只在验证那几秒临时放行。`acme_ip.py --staging` 走 Let's Encrypt 的测试环境，用来演练。重新部署会保留口令和授权名单。改了 `chat.html` 也要重新部署，手机才用得上。
 
 **本机设置**：`~/Library/Application Support/AgentDock/remote.json`（只有自己可读）：中继地址、口令或邀请码、端到端密钥、推送签名私钥、已登记的通知。不进仓库。
 
@@ -297,7 +304,7 @@ build/Convoy.app/Contents/MacOS/Convoy --test-remote http://localhost:18443 <口
   - 对话在 `projects/*/<cli 会话 id>.jsonl`。
 - **Antigravity**
   - 会话在 `conversation_summaries.db`，只读打开；对方正在写库时会等一会儿。
-  - 对话在 `brain/<id>/.system_generated/logs/transcript_full.jsonl`。
+  - 对话优先从它的本地服务取（`GetCascadeTrajectorySteps`，端口和 csrf 令牌在 `daemon/hub_*.json`）；它没开时读 `brain/<id>/.system_generated/logs/transcript_full.jsonl`。
   - 它的链接只支持插件页，所以只能切到它的窗口，不能直达会话。
 
 ## 排查
@@ -347,6 +354,8 @@ open -n -g build/Convoy.app --args --test-unread
 | `Sources/Model.swift` | 会话列表；详情页和网页之间的消息往来 |
 | `Sources/Sessions.swift` | 扫描会话 |
 | `Sources/Transcript.swift` | 解析对话、后台任务、任务清单、下一步建议 |
+| `Sources/AgyView.swift` | Antigravity 对话：从本地服务取步骤，按原生规则排版 |
+| `Sources/CodexView.swift` | Codex 对话：按原生规则分轮、分组、套文案 |
 | `Sources/Sender.swift` | 发送 |
 | `Sources/Control.swift` | 后台点原应用：下拉框、会话管理、新建、停止、排队、用量 |
 | `Sources/AX.swift` | 辅助功能小工具；读 Claude 侧栏 |
@@ -363,3 +372,4 @@ open -n -g build/Convoy.app --args --test-unread
 | `remote/web/` | 手机网页应用 |
 | `remote/deploy.sh` | 部署中继 |
 | `Resources/marked.umd.js` | marked v17.0.5，MIT 许可，见 `marked-LICENSE.md` |
+| `Resources/GoogleSans*.woff2` | Antigravity 会话用的 Google Sans Flex / Code 拉丁子集，OFL 许可，见 `GoogleSans-OFL.txt` |

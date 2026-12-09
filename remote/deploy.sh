@@ -20,7 +20,7 @@ trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/web"
 cp remote/relay/relay.py remote/relay/acme_ip.py "$STAGE/"
 cp remote/web/* "$STAGE/web/"
-cp Resources/chat.html Resources/marked.umd.js Resources/markdown.js "$STAGE/web/"
+cp Resources/chat.html Resources/marked.umd.js Resources/markdown.js Resources/*.woff2 "$STAGE/web/"
 
 ssh "$HOST" 'mkdir -p /opt/convoy-relay /etc/convoy-relay && chmod 700 /etc/convoy-relay'
 # 不依赖服务器上装 rsync：打包传过去，整个替换
