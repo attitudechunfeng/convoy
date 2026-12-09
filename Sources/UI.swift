@@ -83,8 +83,10 @@ struct SessionRow: View {
                 ProgressView().controlSize(.mini).padding(.top, 2)
             } else if s.bg > 0 {
                 // 主任务空闲、但还有后台任务在跑
-                Label("\(s.bg)", systemImage: "gearshape.2").font(.caption2).foregroundStyle(.secondary)
-                    .help(tr("\(s.bg) 个后台任务在跑", s.bg == 1 ? "1 background task running" : "\(s.bg) background tasks running"))
+                // Antigravity 只知道有后台任务、不知道几个（要读后台状态），不写数字
+                Label(s.kind == .antigravity ? "" : "\(s.bg)", systemImage: "gearshape.2").font(.caption2).foregroundStyle(.secondary)
+                    .help(s.kind == .antigravity ? tr("有后台任务在跑（定时器、命令或子代理）", "Background work running (timers, commands or subagents)")
+                          : tr("\(s.bg) 个后台任务在跑", s.bg == 1 ? "1 background task running" : "\(s.bg) background tasks running"))
             } else {
                 Text(timeLabel(s.updated, zone: zone)).font(.caption2).foregroundStyle(.tertiary).padding(.top, 2)
             }

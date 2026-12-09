@@ -112,6 +112,11 @@ body[data-kind="codex"] #progress .star::before { content: ""; display: block; w
 body[data-kind="antigravity"] #progress .star::before { content: "✦"; background: linear-gradient(135deg, #4285f4, #9b72cb, #d96570); -webkit-background-clip: text; color: transparent; }
 body[data-kind="antigravity"] #progress .star { animation: breathe 1.6s ease-in-out infinite; }
 @keyframes breathe { 50% { transform: scale(.75); opacity: .55; } }
+/* 停下来只在等后台任务（Antigravity 的定时器等）：没有图标，浅色字带流光，和原生一样 */
+#progress.idle .star { display: none; }
+#progress.idle #elapsed { background: linear-gradient(90deg, var(--muted) 0%, var(--muted) 40%, var(--fg) 50%, var(--muted) 60%, var(--muted) 100%);
+  background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shimmer 2.4s linear infinite; }
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: -150% 0; } }
 #progress.wait .star, #progress.wait .star::before { animation: none !important; }
 #progress.wait .star::before { content: "●" !important; background: none !important; color: var(--warn) !important; -webkit-background-clip: border-box !important; border: 0 !important; width: auto !important; height: auto !important; margin: 0 !important; font-size: 10px; }
 #progress.wait #elapsed { color: var(--fg); }
@@ -454,6 +459,10 @@ body[data-kind="antigravity"] .step.agy .sum.mono { font-size: 13px; }
 body[data-kind="antigravity"] .crun > .row .clabel { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 body[data-kind="antigravity"] :is(code, pre, kbd, samp, .step.agy .sum.mono) { font-family: "Google Sans Code", "Agy CJK", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace; font-weight: 400; font-variation-settings: normal; }
 body[data-kind="antigravity"] :is(em, i) :is(code, kbd, samp) { font-style: italic; }
+/* Antigravity 的行内代码：字是它的 code 色（secondary 文字色 65% 混主题蓝，蓝灰色），底是正文色 10%，
+   圆角 4px、左右 4px 上下 2px、字号 0.9em */
+body[data-kind="antigravity"] { --code-fg: color-mix(in oklab, color-mix(in srgb, var(--fg) 75%, var(--bg)) 65%, var(--accent)); }
+body[data-kind="antigravity"] :is(.asst, .cnote, .note, .abody, .anote) :not(pre) > code { background: color-mix(in srgb, var(--fg) 10%, transparent); color: var(--code-fg); border: 0; border-radius: 4px; padding: 2px 4px; font-size: .9em; }
 /* Codex 会话：照它默认主题的配色（浅色 / 深色）和字号：系统字体，正文 14px、行高 1.625，用户气泡圆角 22px，
    工具行是 40% 的正文色，「用时」是更淡的第三级文字 */
 body[data-kind="codex"] {
@@ -1067,9 +1076,37 @@ function lastUserTs() {
   return null;
 }
 
+// Antigravity：会话停下了（不在执行）、但还挂着后台任务时，原生在最后一条消息下面写一行浅色字（带流光），
+// 比如「Waiting for 19m timer, 1m left」：一个定时器写它的说明和剩余时间，多个写个数，其余后台任务写「N 个在跑」
+function agyIdleBg() {
+  const bg = S.session && S.session.kind === 'antigravity' ? S.agyBg : null;
+  return bg && !bg.exec && (bg.tasks > 0) ? bg : null;
+}
+function agyLeft(deadline) {
+  let ms = Math.max(0, deadline - Date.now());
+  if (ms < 60000) return tr(`还剩 ${Math.floor(ms / 1000)} 秒`, `${Math.floor(ms / 1000)}s left`);
+  let m = Math.floor(ms / 60000);
+  const d = Math.floor(m / 1440), h = Math.floor(m / 60) % 24; m %= 60;
+  return d > 0 ? tr(`还剩 ${d} 天 ${h} 小时 ${m} 分钟`, `${d}d ${h}h ${m}m left`)
+    : h > 0 ? (m > 0 ? tr(`还剩 ${h} 小时 ${m} 分钟`, `${h}h ${m}m left`) : tr(`还剩 ${h} 小时`, `${h}h left`))
+    : tr(`还剩 ${m} 分钟`, `${m}m left`);
+}
+function agyBgText(bg) {
+  const timers = bg.timers || [], other = bg.tasks - timers.length, parts = [];
+  const zhTimer = l => l.toLowerCase() === 'timer' ? '定时器' : l.replace(/\s*timer$/i, ' 定时器');
+  if (timers.length > 1) parts.push(tr(`等待 ${timers.length} 个定时器`, `Waiting for ${timers.length} timers`));
+  else if (timers.length === 1) parts.push(tr(`等待 ${zhTimer(timers[0].label)}`, `Waiting for ${timers[0].label}`));
+  if (other > 0) parts.push(tr(`${other} 个后台任务在跑`, `${other} ${other > 1 ? 'tasks' : 'task'} running`));
+  let t = parts.join(tr('，', ', '));
+  if (timers.length === 1 && other <= 0 && timers[0].deadline) t += tr('，', ', ') + agyLeft(timers[0].deadline);
+  return t;
+}
 function updateProgress() {
   const p = $('progress');
-  p.classList.toggle('on', S.running);
+  const idle = !S.running && agyIdleBg();
+  p.classList.toggle('on', S.running || !!idle);
+  p.classList.toggle('idle', !!idle);
+  if (idle) { $('elapsed').textContent = agyBgText(idle); $('cur').textContent = ''; return; }
   if (!S.running) return;
   // 在等你批准 / 回答：和原生一样只写在等什么，不走秒、不转圈
   p.classList.toggle('wait', !!S.waiting);
@@ -1100,8 +1137,9 @@ function updateProgress() {
 // “正在运行 · 分:秒”要每秒走一格；只在跑的时候走，停了就不再定时
 let progTimer = null;
 const tickProgress = () => {
-  if (S.running && !progTimer) progTimer = setInterval(updateProgress, 1000);
-  else if (!S.running && progTimer) { clearInterval(progTimer); progTimer = null; }
+  const on = S.running || !!agyIdleBg();
+  if (on && !progTimer) progTimer = setInterval(updateProgress, 1000);
+  else if (!on && progTimer) { clearInterval(progTimer); progTimer = null; }
 };
 
 function copied(btn) {
@@ -1457,8 +1495,9 @@ window.AD = {
     // Swift 那边已经去重：内容没变不会推过来
     const first = !S.json;
     S.json = 'x'; S.hidden = d.hidden || 0; S.items = d.items; S.tasks = d.tasks; S.suggestion = d.suggestion; S.plan = d.plan;
+    S.agyBg = d.bg || null;
     if (d.model && S.session && !S.session.model) { S.session.model = d.model; renderChips(); }
-    render(); renderTasks(); renderAsk(d.ask);
+    render(); renderTasks(); renderAsk(d.ask); tickProgress(); updateProgress();
     if (first) $('scroll').scrollTop = $('scroll').scrollHeight;
   },
   result(r) {

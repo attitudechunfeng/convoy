@@ -718,7 +718,85 @@ func agyFetchSteps(_ cid: String, start: Int) -> [AgyStep]? {
 private let agyWindow = 900
 
 /// Antigravity 会话的条目：先试本地接口，取不到就读记录文件末尾那段
-func agyItems(_ s: Session, _ lines: [Substring]) -> (items: [Item], steps: Int, model: String) {
+// MARK: 后台任务（定时器等）
+
+/// 会话的后台状态：是否正在执行，挂着的定时器（说明和到点时间，毫秒）和后台任务总数。
+/// 原生在会话停下、但还挂着后台任务时，最后一条消息下面写一行「Waiting for 19m timer, 1m left」
+struct AgyBg: Encodable {
+    struct Timer: Encodable { let label: String; let deadline: Double? }
+    let exec: Bool
+    let timers: [Timer]
+    let tasks: Int
+}
+
+/// 读流式接口 StreamAgentStateUpdates 推回的第一条（完整状态）就断开，从里面取后台任务。取不到返回 nil
+private final class FirstFrame: NSObject, URLSessionDataDelegate {
+    var buf = Data()
+    var done: ((Data?) -> Void)?
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        buf.append(data)
+        guard buf.count >= 5 else { return }
+        let b = [UInt8](buf.prefix(5))
+        let n = Int(b[1]) << 24 | Int(b[2]) << 16 | Int(b[3]) << 8 | Int(b[4])
+        if buf.count >= 5 + n {
+            let frame = Data(buf.dropFirst(5).prefix(n))
+            dataTask.cancel()
+            finish(frame)
+        }
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) { finish(nil) }
+    func finish(_ d: Data?) { if let f = done { done = nil; f(d) } }
+}
+
+func agyAgentState(_ cid: String) -> AgyBg? {
+    guard let hub = try? agyHub() else { return nil }
+    let body: [String: Any] = ["conversationId": cid, "subscriberId": UUID().uuidString.lowercased(),
+                               "initialStepsPageBounds": ["startIndex": -1],
+                               "initialGeneratorMetadatasPageBounds": ["startIndex": 0, "endIndexExclusive": 0],
+                               "initialExecutorMetadatasPageBounds": ["startIndex": 0, "endIndexExclusive": 0]]
+    guard let j = try? JSONSerialization.data(withJSONObject: body) else { return nil }
+    var env = Data([0, UInt8(j.count >> 24 & 0xff), UInt8(j.count >> 16 & 0xff), UInt8(j.count >> 8 & 0xff), UInt8(j.count & 0xff)])
+    env.append(j)
+    var req = URLRequest(url: URL(string: "http://127.0.0.1:\(hub.port)/exa.language_server_pb.LanguageServerService/StreamAgentStateUpdates")!)
+    req.httpMethod = "POST"
+    req.timeoutInterval = 5
+    req.setValue("application/connect+json", forHTTPHeaderField: "Content-Type")
+    req.setValue("1", forHTTPHeaderField: "Connect-Protocol-Version")
+    req.setValue(hub.csrf, forHTTPHeaderField: "x-codeium-csrf-token")
+    req.httpBody = env
+    let cfg = URLSessionConfiguration.ephemeral
+    cfg.connectionProxyDictionary = [:]
+    let del = FirstFrame()
+    let sem = DispatchSemaphore(value: 0)
+    var frame: Data?
+    del.done = { frame = $0; sem.signal() }
+    let session = URLSession(configuration: cfg, delegate: del, delegateQueue: nil)
+    session.dataTask(with: req).resume()
+    _ = sem.wait(timeout: .now() + 6)
+    session.invalidateAndCancel()
+    guard let frame, let o = (try? JSONSerialization.jsonObject(with: frame)) as? [String: Any],
+          let u = o["update"] as? [String: Any] else { return nil }
+    let tasks = ((u["backgroundTasksUpdate"] as? [String: Any])?["backgroundTasks"] as? [[String: Any]]) ?? []
+    // 到点时间在定时那一步的结果里（schedule 的 fireTime）
+    func fireTime(_ x: Any) -> String? {
+        if let d = x as? [String: Any] {
+            if let t = d["fireTime"] as? String { return t }
+            for v in d.values { if let t = fireTime(v) { return t } }
+        } else if let a = x as? [Any] {
+            for v in a { if let t = fireTime(v) { return t } }
+        }
+        return nil
+    }
+    let timers = tasks.filter { ($0["taskSnapshot"] as? [String: Any])?["toolName"] as? String == "schedule" }.map { t -> AgyBg.Timer in
+        let label = ((t["taskSnapshot"] as? [String: Any])?["toolSummary"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+        return AgyBg.Timer(label: label.range(of: #"\btimer$"#, options: [.regularExpression, .caseInsensitive]) != nil ? label : "timer",
+                           deadline: t["step"].flatMap(fireTime).flatMap(agyTime).map { $0.timeIntervalSince1970 * 1000 })
+    }
+    return AgyBg(exec: (u["status"] as? String ?? "") != "CASCADE_RUN_STATUS_IDLE", timers: timers, tasks: tasks.count)
+}
+
+func agyItems(_ s: Session, _ lines: [Substring], running: Bool? = nil) -> (items: [Item], steps: Int, model: String) {
+    let running = running ?? s.running
     // 记录文件末尾：模型名、最大步骤号、窗口起点
     var model = ""
     for l in lines.reversed() where l.contains("\"PLANNER_RESPONSE\"") {
@@ -734,8 +812,8 @@ func agyItems(_ s: Session, _ lines: [Substring]) -> (items: [Item], steps: Int,
     // 从一轮的开头（用户输入、或唤醒它的系统消息）开始，免得窗口从半截执行里切进去
     if let u = lines.lazy.filter({ $0.contains("\"USER_INPUT\"") || $0.contains("\"SYSTEM_MESSAGE\"") }).compactMap(stepOf).first(where: { $0 >= start }) { start = u }
     if let steps = agyFetchSteps(s.rawId, start: start), !steps.isEmpty {
-        return (agyLayout(steps, running: s.running), (steps.last?.index ?? last) + 1, model)
+        return (agyLayout(steps, running: running), (steps.last?.index ?? last) + 1, model)
     }
     let steps = agyStepsFromLog(lines).filter { $0.index >= start }
-    return (agyLayout(steps, running: s.running), last + 1, model)
+    return (agyLayout(steps, running: running), last + 1, model)
 }

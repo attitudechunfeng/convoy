@@ -559,12 +559,15 @@ func scanAntigravity() -> [Session] {
                            transcript: home.appendingPathComponent(".gemini/antigravity/brain/\(cid)/.system_generated/logs/transcript_full.jsonl"),
                            app: "Antigravity", title: clean(text(1).isEmpty ? tr("未命名", "Untitled") : text(1)),
                            project: ws.flatMap { URL(string: $0)?.lastPathComponent } ?? "",
-                           running: text(2) != "CASCADE_RUN_STATUS_IDLE" || sqlite3_column_int(st, 3) != 0,
+                           running: text(2) != "CASCADE_RUN_STATUS_IDLE",
                            updated: Date(timeIntervalSince1970: Double(sqlite3_column_int64(st, 4))),
                            link: nil, appPath: antigravityAppPath,
                            cwd: ws.flatMap { URL(string: $0)?.path } ?? "", perm: agyPreset(cid),
                            outputAt: Date(timeIntervalSince1970: Double(sqlite3_column_int64(st, 6))),
                            nativeUnread: agyUnread(cid, modified: Double(sqlite3_column_int64(st, 6))))
+        // 停下了但没完全闲下来（not_fully_idle）：挂着定时器、后台命令或子代理。和 Claude 的后台任务一样记成后台任务：
+        // 留在「运行中」分组，但发消息不用排队（原生这时也能直接发）。具体几个要读后台状态才知道，这里只记有
+        if !one.running && sqlite3_column_int(st, 3) != 0 { one.bg = 1 }
         if let asking = waits[cid] { one.waiting = true; one.asking = asking; one.running = true }
         out.append(one)
     }

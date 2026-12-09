@@ -171,6 +171,7 @@ struct Detail: Encodable {
     var hidden = 0         // 没推给页面的更早条数
     var steps = 0          // Antigravity：记录里最大的步骤号 + 1，实时预览从这附近开始取
     var ask: PendingAsk?   // Claude：在等你回答的问题
+    var bg: AgyBg?         // Antigravity：是否在执行、挂着的定时器和后台任务（停下但还有后台任务时显示「等待定时器」）
 }
 
 private struct Builder {
@@ -440,6 +441,7 @@ private func readDetailRaw(_ s: Session) -> Detail {
     guard let f = s.transcript else { return Detail(items: [], tasks: [], suggestion: nil, plan: []) }
     let lines = tailLines(f, tailBytes)
     var b = Builder()
+    var agyBg: AgyBg?
     switch s.kind {
     case .codex:
         // 新格式（item_completed）按原生规则分轮、分组（CodexView.swift）；老格式还是平铺
@@ -447,7 +449,9 @@ private func readDetailRaw(_ s: Session) -> Detail {
     case .claude: parseClaude(lines, &b)
     case .antigravity:
         // 按原生界面排版（AgyView.swift）：条目已经分好组，不再经过 add 的过滤
-        let r = agyItems(s, lines)
+        // 在跑或挂着后台任务时读一下后台状态：在执行就照常显示进度；停下来只在等定时器时，折叠收起、底部写「等待定时器」
+        agyBg = s.running || s.bg > 0 ? agyAgentState(s.rawId) : nil
+        let r = agyItems(s, lines, running: agyBg.map { $0.exec } ?? s.running)
         b.items = r.items
         b.steps = r.steps
         b.model = r.model
@@ -474,6 +478,7 @@ private func readDetailRaw(_ s: Session) -> Detail {
     var d = Detail(items: items, tasks: all, suggestion: b.suggestion, plan: b.plan, model: b.model)
     d.steps = b.steps
     d.ask = b.ask
+    d.bg = agyBg
     return d
 }
 
