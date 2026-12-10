@@ -429,6 +429,7 @@ table.tcards td .tk { display: block; color: var(--muted); }
 table.tcards .tv { display: block !important; min-width: 0 !important; max-width: none !important; }
 html :is(.asst, .cnote, .note, .abody) table.tcards td:first-child { display: block; font-weight: 600; padding: 0 0 4px !important; }
 table.tcards td:first-child .tk { display: none; }
+html :is(.asst, .cnote, .note, .abody) table.tcards td.tnone { display: none; }   /* 卡片里空的格子不占一行 */
 :is(.asst, .cnote, .note, .abody) table.tscroll :is(th, td) { white-space: nowrap; }
 :is(.asst, .cnote, .note, .abody) table.tscroll td.tlong { white-space: normal; min-width: 11em; }
 :is(.asst, .cnote, .note, .abody) table.tscroll :is(th, td):first-child { position: sticky; left: 0; z-index: 1; background: var(--thbg, var(--bg)); box-shadow: inset -1px 0 0 var(--line); }
@@ -760,7 +761,9 @@ function prepTable(t) {
   const heads = [...(t.tHead?.rows[0]?.cells || [])].map(h => h.textContent.trim());
   for (const h of t.tHead?.rows[0]?.cells || []) h.innerHTML = `<span class="tv">${h.innerHTML}</span>`;
   for (const r of t.tBodies[0]?.rows || []) [...r.cells].forEach((c, i) => {
-    if (c.textContent.trim().length > 14) c.classList.add('tlong');
+    const n = c.textContent.trim().length;
+    if (n > 14) c.classList.add('tlong');
+    if (!n && i && !c.querySelector('img')) c.classList.add('tnone');
     c.innerHTML = `<span class="tk">${esc(heads[i] || '')}</span><span class="tv">${c.innerHTML}</span>`;
   });
   const ems = h => [...h].reduce((a, ch) => a + (ch.charCodeAt(0) > 255 ? 1 : 0.55), 0);

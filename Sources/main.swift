@@ -83,6 +83,19 @@ if let i = args.firstIndex(of: "--test-sync"), args.count > i + 2 {
     NSApplication.shared.run()
 }
 
+// 调试：--dump-detail <会话 id> <输出路径前缀> [秒数]：不开窗口，选中这条会话，把推给页面的数据写成 <前缀>.setSession.json、<前缀>.setDetail.json
+if let i = args.firstIndex(of: "--dump-detail"), args.count > i + 2 {
+    headless = true
+    detailDump = args[i + 2]
+    let model = Model()
+    let sid = args[i + 1]
+    Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { t in
+        if model.sessions.contains(where: { $0.id == sid }) { model.selectedId = sid; t.invalidate() }
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + (args.count > i + 3 ? Double(args[i + 3]) ?? 8 : 8)) { exit(0) }
+    NSApplication.shared.run()
+}
+
 // 演练：--test-remote <中继地址> <口令> <秒数> [配置文件]：不开窗口，连上中继、生成配对码写进日志，跑够秒数退出。
 // 用单独的配置文件（默认在临时目录），不动正式的手机远程设置
 if let i = args.firstIndex(of: "--test-remote"), args.count > i + 3 {

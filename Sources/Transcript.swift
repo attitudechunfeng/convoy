@@ -270,7 +270,7 @@ private func histLine(_ kind: Kind, _ line: UnsafeRawBufferPointer, _ h: inout H
             h.items.append(Item(id: id, kind: "user", text: texts(it["content"]), ts: ts))
             h.lastUser = h.items.count - 1
         } else if it["type"] as? String == "AgentMessage", it["phase"] as? String != "commentary" {
-            let t = texts(it["content"]).split(separator: "\n").filter { !$0.hasPrefix("::") }.joined(separator: "\n")
+            let t = codexStripDirectives(texts(it["content"]))
             if !t.isEmpty { h.items.append(Item(id: id, kind: "assistant", text: t, ts: ts)) }
         }
     case .claude:
@@ -584,8 +584,7 @@ private func parseCodexItems(_ lines: [Substring], _ b: inout Builder) -> Bool {
             case "UserMessage":
                 b.add(Item(id: id, kind: "user", text: text(it["content"]), ts: ts))
             case "AgentMessage":
-                // ::browser-complete{…} 这类是给 Codex 界面的指令，不显示
-                let t = text(it["content"]).split(separator: "\n").filter { !$0.hasPrefix("::") }.joined(separator: "\n")
+                let t = codexStripDirectives(text(it["content"]))
                 // 过程说明、异步发给你的消息留在工作区里；最终回复（final_answer，老版本没有 phase）放外面
                 let inside = it["phase"] as? String == "commentary" || it["delivery"] as? String == "async"
                 b.add(Item(id: id, kind: inside ? "note" : "assistant", text: t, ts: ts))
@@ -839,4 +838,21 @@ func agyPushedMessages(_ content: String) -> [String] {
 extension String {
     /// 首字母大写，其余不动（get_issue → Get issue）
     var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
+}
+
+/// Codex 回复里单独一行的 ::browser-complete{…} 这类是给 Codex 界面的指令，不显示。
+/// 空行要原样留着：段落之间、表格结尾、代码块里都靠它（丢了空行，表格后面那段话会被当成表格的一行）。代码块里的 :: 行不动
+func codexStripDirectives(_ s: String) -> String {
+    var fence: Substring? = nil
+    var out: [Substring] = []
+    for l in s.split(separator: "\n", omittingEmptySubsequences: false) {
+        let t = l.drop { $0 == " " }
+        if let f = fence {
+            if t.hasPrefix(f) { fence = nil }
+        } else if t.hasPrefix("```") || t.hasPrefix("~~~") {
+            fence = t.prefix { $0 == t.first }
+        } else if l.hasPrefix("::") { continue }
+        out.append(l)
+    }
+    return out.joined(separator: "\n").trimmingCharacters(in: .newlines)
 }

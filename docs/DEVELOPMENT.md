@@ -114,7 +114,7 @@ GitHub Actions（`.github/workflows/ci.yml`）在每次推送和 PR 上编译一
 
 ## 右栏：对话
 
-是一个网页视图，用 marked 渲染 Markdown，跟随系统深浅色。加粗按 Antigravity 用的 remark-cjk-friendly 放宽：`**` 紧挨中文标点、另一侧是中文时也算数（标准规则下「**全量（含 A）**全量」不加粗），做法见 `markdown.js`。表格照各家原生：Claude 只有横线、表头粗体；Codex 只有横线（表头下重线、行间轻线）、13px、文字列至少 128px；Antigravity 圆角外框、表头底色、横竖格线、每列最多 320px。对齐按 Markdown 里写的（数字列 `---:` 靠右）。窄屏（手机）放不下时，3 列以上、长文字格子占到四分之一的每行排成一张卡片，其余左右滑动、第一列固定（`layoutTables`）。超过 8 行的用户消息默认折叠（`measureUsers`）。Claude 会话的配色参照 Claude：浅色是暖白底、暖灰线，深色是暖炭灰，主按钮是 Claude 橙；Codex、Antigravity 会话换成各自原生的配色和字号（见下）。左栏底色用 Claude 那套暖色。
+是一个网页视图，用 marked 渲染 Markdown，跟随系统深浅色。加粗按 Antigravity 用的 remark-cjk-friendly 放宽：`**` 紧挨中文标点、另一侧是中文时也算数（标准规则下「**全量（含 A）**全量」不加粗），做法见 `markdown.js`。表格照各家原生：Claude 只有横线、表头粗体；Codex 只有横线（表头下重线、行间轻线）、13px、文字列至少 128px；Antigravity 圆角外框、表头底色、横竖格线、每列最多 320px。对齐按 Markdown 里写的（数字列 `---:` 靠右）。窄屏（手机）放不下时，3 列以上、长文字格子占到四分之一的每行排成一张卡片（空的格子不占行），其余左右滑动、第一列固定（`layoutTables`）。超过 8 行的用户消息默认折叠（`measureUsers`）。Claude 会话的配色参照 Claude：浅色是暖白底、暖灰线，深色是暖炭灰，主按钮是 Claude 橙；Codex、Antigravity 会话换成各自原生的配色和字号（见下）。左栏底色用 Claude 那套暖色。
 
 - **Codex 对齐原生**（`CodexView.swift`）：按它记录里的 `item_completed` 事件解析，用的是和原生界面同一份数据，规则照 Codex 桌面版自己的界面代码。
   - 一轮是：用户消息、工作区、最终回复（phase final_answer）、「已编辑 N 个文件 +a −b」卡片（只有一个文件时写文件名）。
@@ -292,12 +292,14 @@ build/Convoy.app/Contents/MacOS/Convoy --test-remote http://localhost:18443 <口
 
 - 本机调试时中继可以不开 TLS，Convoy 只对 `localhost` 允许 http。手机网页在 `http://localhost` 也算安全上下文，可以用浏览器当手机试。
 - `--test-remote`：不开窗口，用单独的配置文件连中继，连上后生成配对码写进日志，跑够秒数退出；不动正式设置。
+- `--dump-detail <会话 id> <输出前缀> [秒数]`：不开窗口，选中这条会话，把推给页面的数据另存成 `<前缀>.setSession.json`、`<前缀>.setDetail.json`。在浏览器里开 chat.html，依次传给 `AD.setSession`、`AD.setDetail`，就能用真实数据复现排版（放进一个定义了 `convoyPost` 的外层页面的框架里，就是手机的样子）。
 - 日志里 `remote:` 开头的是手机远程：连上、断开、被拒绝的原因、手机发来的操作类型（不记内容）。中继的日志用 `journalctl -u convoy-relay` 看。
 
 ## 数据来源
 
 - **Codex**
   - 记录在 `~/.codex/sessions/**/rollout-*.jsonl`。会话长了 Codex 会换新文件接着写（分页历史），文件名变成 `rollout-*-<会话 id>_<分段 id>.jsonl`，所以会话 id 取第一行的 `id`；同一会话有几个文件时用状态库 `state_5.sqlite` 的 threads 表登记的那个。子代理线程（`thread_source` 为 subagent）在 Codex 里挂在父会话下面，不单独列。
+  - 回复里单独一行的 `::指令{…}`（给 Codex 界面用的）不显示；去掉时空行要原样留着，代码块里的不动。丢了空行，表格后面那段话会被当成表格的一行，段落也会连成一段。
   - 会话名照 Codex 侧栏的规则：threads 表的 `name`；没有就用旧的 `session_index.jsonl`；再没有就用第一条消息（`preview`），空白合成一个空格，超过 60 个字截成 59 个字加「…」。
   - 只列桌面端发起的会话。
   - 模型、强度、权限取最后一条 turn_context：先看文件末尾，找不到再从末尾分段往前找，不整份读。

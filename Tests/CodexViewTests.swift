@@ -56,3 +56,13 @@ func testCodexSingleRowAndFailedCommand() {
     let c = codexCmdRow(id: "e:1", act: ["type": "unknown", "cmd": "make"], full: "make", output: "", status: "failed", exit: 2, ms: 0, ts: "")
     expectEq(c.text, tr("退出码 2", "Exit code 2"), "命令展开后底部写退出码")
 }
+
+// Codex 回复去掉 :: 指令行时，空行和代码块要原样留着
+func testCodexStripDirectives() {
+    let table = "| a | b |\n|---|---|\n| 1 | 2 |\n\n**结论。** 表格后面的一段\n\n::git-stage{cwd=\"/x\"}"
+    expectEq(codexStripDirectives(table), "| a | b |\n|---|---|\n| 1 | 2 |\n\n**结论。** 表格后面的一段", "表格后的空行留着，指令行去掉")
+    expectEq(codexStripDirectives("第一段\n\n第二段"), "第一段\n\n第二段", "段落之间的空行")
+    let code = "```cpp\nint a;\n\n::std::move(a);\n```\n::archive{}"
+    expectEq(codexStripDirectives(code), "```cpp\nint a;\n\n::std::move(a);\n```", "代码块里的空行和 :: 行不动")
+    expectEq(codexStripDirectives("::browser-complete{}"), "", "只有指令就是空的")
+}

@@ -65,6 +65,8 @@ struct Queued: Codable, Identifiable, Equatable {
 /// 会话列表：每 2 秒扫一次
 /// 诊断模式下不弹授权、不读用量
 var headless = false
+/// 调试：--dump-detail 时，推给页面的 setSession / setDetail 另存一份（<路径>.setDetail.json），好在预览里复现排版
+var detailDump: String?
 
 final class Model: ObservableObject {
     @Published var sessions: [Session] = []
@@ -780,6 +782,7 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
     /// 调页面上的 AD.fn(args…)；args 是 JSON 字面量。手机远程时改为经中继发给手机
     private func call(_ fn: String, _ args: String...) {
         guard ready else { return }
+        if let p = detailDump, fn == "setSession" || fn == "setDetail" { try? args.first?.write(toFile: "\(p).\(fn).json", atomically: true, encoding: .utf8) }
         if let r = remote { r.send(fn: fn, args: args, sid: session?.id); return }
         web.evaluateJavaScript("AD.\(fn)(\(args.joined(separator: ",")))")
     }
