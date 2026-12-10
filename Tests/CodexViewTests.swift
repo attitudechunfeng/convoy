@@ -93,3 +93,14 @@ func testRunTool() {
     let slow = try? runTool("/bin/sleep", ["5"], timeout: 0.5)
     expect(slow?.status != 0 && Date().timeIntervalSince(t0) < 3, "超时就停掉")
 }
+
+// 交给 Codex 队列的消息先摆占位，记录里出现同一条后由它接替
+func testEchoMatches() {
+    let at = ISO8601DateFormatter().date(from: "2026-12-10T04:42:08Z")!
+    let real = Item(id: "u1", kind: "user", text: "在测试一下", ts: "2026-12-10T04:42:11.398Z")
+    expect(echoMatches(real, "在测试一下", at), "几秒后写进记录的同一条")
+    expect(echoMatches(Item(id: "u2", kind: "user", text: "长消息 开头一样\n后面还有很多", ts: "2026-12-10T04:42:12Z"), "长消息开头一样\n后面还有很多", at), "空白不同也算")
+    expect(!echoMatches(Item(id: "u3", kind: "user", text: "在测试一下", ts: "2026-12-10T04:30:00Z"), "在测试一下", at), "更早发过的同样文字不算")
+    expect(!echoMatches(Item(id: "a1", kind: "assistant", text: "在测试一下", ts: "2026-12-10T04:42:15Z"), "在测试一下", at), "回复不算")
+    expect(!echoMatches(Item(id: "u4", kind: "user", text: "别的话", ts: "2026-12-10T04:42:11Z"), "在测试一下", at), "文字不同不算")
+}

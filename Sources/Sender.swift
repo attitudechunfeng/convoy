@@ -56,13 +56,15 @@ func codexCLI(_ appPath: String) -> String? {
 }
 
 /// 交给 Codex 自己的队列（`codex queue --thread <会话 id> --message <文字>`），由 Codex 桌面版取出来发：
-/// 空闲的会话几秒内发出，在跑的等这一轮结束。按会话 id 发，不切窗口、不碰输入框，也不会发错会话。
+/// 空闲的会话几秒内开跑（桌面版自己去看队列，实测约 3 秒），在跑的等这一轮结束。按会话 id 发，不切窗口、不碰输入框，也不会发错会话。
+/// 不加 --resume：它要连单独的 Codex 后台服务（app-server daemon），本机没有时只报警告；真有的话会话会被那个服务接过去跑，而不是桌面版。
 /// 没有这个命令的旧版 Codex 退回模拟手动操作
 private func sendCodex(_ s: Session, _ text: String) async throws {
     guard let cli = codexCLI(s.appPath) else { return try await sendViaUI(s, text) }
     _ = try await ensureRunning(s.appPath)   // 桌面版没开时消息会一直留在队列里，先在后台把它打开
+    let t0 = Date()
     let r = try await Task.detached { try runTool(cli, ["queue", "--thread", s.rawId, "--message", text]) }.value
-    log("codex queue \(s.rawId.prefix(8)) exit=\(r.status) \(r.out.prefix(300))")
+    log("codex queue \(s.rawId.prefix(8)) exit=\(r.status) \(Int(Date().timeIntervalSince(t0) * 1000))ms \(r.out.prefix(300))")
     if r.status == 0 { return }
     if r.out.contains("unrecognized subcommand") { return try await sendViaUI(s, text) }
     throw SendError(message: tr("Codex 拒收：", "Codex rejected it: ") + r.out.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))

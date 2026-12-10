@@ -189,7 +189,9 @@ GitHub Actions（`.github/workflows/ci.yml`）在每次推送和 PR 上编译一
 ## 发送怎么做到不切前台
 
 - **Antigravity**：调它自带的 `agentapi send-message`，按会话 id 发；回执里的收件会话（`recipientId`）对不上就当场报错。这样发的消息在它记录里是系统消息（灰色卡片），不是用户消息，所以不做下面那种发完去记录里找的核对。
-- **Codex**：调桌面版自带命令行（`ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex`，旧版是 `Resources/codex`）的 `codex queue --thread <会话 id> --message <文字>`，消息进 Codex 自己的队列（`~/.codex/queue_1.sqlite`），由桌面版取出来发：空闲的会话几秒内变成一条普通用户消息，在跑的等这一轮结束。Codex 没开时先在后台把它打开。不加 `--resume`（那会让命令行自己去续跑）。
+- **Codex**：调桌面版自带命令行（`ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex`，旧版是 `Resources/codex`）的 `codex queue --thread <会话 id> --message <文字>`，消息进 Codex 自己的队列（`~/.codex/queue_1.sqlite`），由桌面版取出来发：空闲的会话约 3 秒后变成一条普通用户消息（桌面版自己去看队列的间隔，外面催不了），在跑的等这一轮结束。Codex 没开时先在后台把它打开。
+  - 不加 `--resume`：它要连单独的 Codex 后台服务（`codex app-server daemon`，控制套接字在 `~/.codex/app-server-control/`），本机没有时只报警告、不提速；真有的话会话会被那个服务接过去跑，而不是桌面版。
+  - 等桌面版取走的这几秒，Convoy 先把消息摆在对话末尾（占位），记录里出现同一条后由它接替，沿用占位的 id，页面不闪不跳；90 秒还没出现就撤掉占位。
   - 例外：「立即发送」（任务在跑时插话）队列做不到，走下面 Claude 那套模拟手动操作；没有 `queue` 命令的旧版 Codex 也退回去。
   - 发出 10 秒内记录里没出现这条消息，提示「已交给 Codex 排队，还没发出」。
   - 自检多一项「排队接口」：只跑 `codex queue --help`，不排消息。

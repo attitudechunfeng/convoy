@@ -633,6 +633,7 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
         guard s != nil || draft == nil else { return }
         session = s
         draft = nil
+        echo = nil; echoIds = [:]
         lastSig = ""; lastSent = 0; taskFiles = []; limit = remote == nil ? 150 : 60; agySteps = 0; lastLive = ""; approval = nil; lastApproval = ""; ask = nil
         lastHeader = ""
         lastState = s.map { "\($0.running)\($0.waiting)\($0.asking)" } ?? ""
@@ -644,6 +645,10 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
     }
 
     private var pendingFocus: String?
+    /// 刚交给 Codex 队列、还没写进记录的消息：先摆在对话末尾，免得发出后要等 Codex 取走（约 3 秒）才看得到
+    private var echo: (sid: String, id: String, text: String, at: Date)?
+    /// 记录里接替了占位的那条用户消息：真实 id → 占位 id，页面上沿用同一条，不闪、不跳
+    private var echoIds: [String: String] = [:]
 
     // MARK: Antigravity 实时预览：它写进记录前，从本地服务取正在生成的那一步
 
@@ -847,9 +852,28 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
         reading = true
         let limit = self.limit
         let phone = remote != nil
+        let echo = self.echo?.sid == s.id ? self.echo : nil
+        var echoIds = self.echoIds
         queue.async {
             let full = readDetail(s)
             var items = Array(full.items.suffix(limit))
+            // 交给 Codex 的消息：记录里出现了就让它接替占位（沿用占位的 id），还没出现（最多等 90 秒）就先摆上占位
+            var echoDone = false
+            if let e = echo {
+                if let i = items.lastIndex(where: { echoMatches($0, e.text, e.at) }) {
+                    echoIds[items[i].id] = e.id
+                    echoDone = true
+                } else if Date().timeIntervalSince(e.at) < 90 {
+                    items.append(Item(id: e.id, kind: "user", text: e.text, ts: isoNow(e.at)))
+                } else { echoDone = true }
+            }
+            if !echoIds.isEmpty {
+                items = items.map { it in
+                    guard it.kind == "user", let id = echoIds[it.id] else { return it }
+                    var c = Item(id: id, kind: it.kind, text: it.text, ts: it.ts); c.files = it.files
+                    return c
+                }
+            }
             // 手机上工具的输入输出只留开头一段，省流量
             if phone {
                 func cut(_ t: String) -> String { t.count > 3000 ? String(t.prefix(3000)) + "\n…" : t }
@@ -868,6 +892,8 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
                 self.reading = false
                 if self.dirty { self.dirty = false; DispatchQueue.main.async { self.reload() } }
                 guard self.session?.id == s.id else { return }
+                self.echoIds.merge(echoIds) { a, _ in a }
+                if echoDone, let e = echo, self.echo?.id == e.id { self.echo = nil }
                 self.taskFiles = full.tasks.filter { $0.status == "running" }.map(\.outputFile)
                 self.rewatch()
                 self.agySteps = full.steps
@@ -989,6 +1015,13 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
             }
             try await deliver(s, text)
             reply("result", ["ok": true, "type": type, "notice": ""])
+            if s.kind == .codex {
+                // Codex 要等桌面版取走才写进记录：先把消息摆上
+                echo = (s.id, "echo-\(Int(Date().timeIntervalSince1970 * 1000))", text, Date())
+                lastSig = ""; reload()
+                // 90 秒还没出现就把占位撤掉（配合 confirmArrived 的提醒）
+                DispatchQueue.main.asyncAfter(deadline: .now() + 91) { [weak self] in self?.lastSig = ""; self?.reload() }
+            }
             if s.kind != .antigravity { confirmArrived(s, text) }   // Antigravity 发送时已按回执核对过收件会话
         case "sendNow":
             guard let s = session, let qid = body["qid"] as? String else { return }
@@ -1128,4 +1161,22 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
 /// 窗口不在前台时，网页里的按钮点第一下就生效（WKWebView 默认只拿第一下激活窗口）
 final class ClickThroughWebView: WKWebView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// 记录里的这条是不是刚交给 Codex 的那条：用户消息、开头 20 个非空白字一致、时间不早于交出前 5 秒
+func echoMatches(_ it: Item, _ text: String, _ at: Date) -> Bool {
+    guard it.kind == "user" else { return false }
+    let key = String(text.filter { !$0.isWhitespace }.prefix(20))
+    guard !key.isEmpty, it.text.filter({ !$0.isWhitespace }).hasPrefix(key) else { return false }
+    let f = ISO8601DateFormatter()
+    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let t = f.date(from: it.ts) ?? ISO8601DateFormatter().date(from: it.ts)
+    return t.map { $0 >= at.addingTimeInterval(-5) } ?? true
+}
+
+/// 页面用的 ISO 时间（带毫秒）
+func isoNow(_ d: Date) -> String {
+    let f = ISO8601DateFormatter()
+    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    return f.string(from: d)
 }
