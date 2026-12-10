@@ -1455,11 +1455,20 @@ input.addEventListener('keydown', e => {
   }
 }, true);
 
+// 电脑上：把页面当前的底色告诉 Convoy，窗口标题栏涂成同一个颜色（会话来源、深浅色一变就再报一次）
+let lastBG = '';
+function reportBG() {
+  if (REMOTE) return;
+  const c = getComputedStyle(document.body).backgroundColor;
+  if (c !== lastBG) { lastBG = c; post({ type: 'bg', color: c }); }
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', reportBG);
 window.AD = {
   setSession(s) {
     const changed = !S.session || S.session.id !== s.id;
     S.session = s;
     document.body.dataset.kind = s.kind;
+    reportBG();
     $('hdr').style.display = ''; $('ftr').style.display = '';
     autosize();
     $('title').textContent = s.title;
@@ -1571,6 +1580,7 @@ window.AD = {
 };
 autosize();
 post({ type: 'ready' });
+reportBG();
 </script>
 </body>
 </html>

@@ -114,7 +114,9 @@ GitHub Actions（`.github/workflows/ci.yml`）在每次推送和 PR 上编译一
 
 ## 右栏：对话
 
-是一个网页视图，用 marked 渲染 Markdown，跟随系统深浅色。加粗按 Antigravity 用的 remark-cjk-friendly 放宽：`**` 紧挨中文标点、另一侧是中文时也算数（标准规则下「**全量（含 A）**全量」不加粗），做法见 `markdown.js`。表格照各家原生：Claude 只有横线、表头粗体；Codex 只有横线（表头下重线、行间轻线）、13px、文字列至少 128px；Antigravity 圆角外框、表头底色、横竖格线、每列最多 320px。对齐按 Markdown 里写的（数字列 `---:` 靠右）。窄屏（手机）放不下时，3 列以上、长文字格子占到四分之一的每行排成一张卡片（空的格子不占行），其余左右滑动、第一列固定（`layoutTables`）。超过 8 行的用户消息默认折叠（`measureUsers`）。Claude 会话的配色参照 Claude：浅色是暖白底、暖灰线，深色是暖炭灰，主按钮是 Claude 橙；Codex、Antigravity 会话换成各自原生的配色和字号（见下）。左栏底色用 Claude 那套暖色。
+是一个网页视图，用 marked 渲染 Markdown，跟随系统深浅色。加粗按 Antigravity 用的 remark-cjk-friendly 放宽：`**` 紧挨中文标点、另一侧是中文时也算数（标准规则下「**全量（含 A）**全量」不加粗），做法见 `markdown.js`。表格照各家原生：Claude 只有横线、表头粗体；Codex 只有横线（表头下重线、行间轻线）、13px、文字列至少 128px；Antigravity 圆角外框、表头底色、横竖格线、每列最多 320px。对齐按 Markdown 里写的（数字列 `---:` 靠右）。窄屏（手机）放不下时，3 列以上、长文字格子占到四分之一的每行排成一张卡片（空的格子不占行），其余左右滑动、第一列固定（`layoutTables`）。超过 8 行的用户消息默认折叠（`measureUsers`）。Claude 会话的配色参照 Claude：浅色是暖白底、暖灰线，深色是暖炭灰，主按钮是 Claude 橙；Codex、Antigravity 会话换成各自原生的配色和字号（见下）。左栏底色用 Claude 那套暖色，看板、欢迎页的底色和 Claude 会话页一样（`contentBG`）。
+
+聊天页外面包了一层 `WebHost`：它伸到标题栏下面，网页视图放在标题栏下方。网页要是伸进标题栏下面，macOS 26 会在标题栏处给网页的滚动区垫一层滚动边缘效果（NSScrollPocket），颜色比页面浅，看得出一道接缝，系统也没有接口关掉它。页面在切会话、切深浅色时把自己的底色报给 Convoy（`type: "bg"`），`WebHost` 直接涂成这个颜色，不经过 SwiftUI，免得整个界面重画。
 
 - **Codex 对齐原生**（`CodexView.swift`）：按它记录里的 `item_completed` 事件解析，用的是和原生界面同一份数据，规则照 Codex 桌面版自己的界面代码。
   - 一轮是：用户消息、工作区、最终回复（phase final_answer）、「已编辑 N 个文件 +a −b」卡片（只有一个文件时写文件名）。
@@ -267,7 +269,7 @@ Claude 用 AskUserQuestion 向你提问时（原应用里是一张带选项的�
 
 - **Mac**（`Remote.swift`）：`RelayLink` 主动连中继，一条 SSE 长连接收、`POST /api/send` 发，不开端口。断线后按指数退避重连（1 秒起，最多 20 秒），睡醒时立刻重连；40 秒没收到任何东西（中继每 15 秒发一次心跳）就当连接断了。发件箱里带 `k` 的消息（状态快照）只留最新一条；正在发的那一批失败了原样重发，保证顺序。
 - **手机正在看的会话**：`RemoteHub.chat` 是另一份 `ChatController(remote:)`，不显示网页，`call(fn, args)` 改为经中继推给手机。发消息、批准、回答、停止、切模型都走和桌面端同一套处理（`receive(_:)`）。手机上只推最近 60 条，工具的输入输出只留前 3000 字。
-- **手机**（`remote/web`）：添加到主屏幕的网页应用。`index.html` + `app.js` 负责配对、会话列表、设置；对话页直接用 `Resources/chat.html`，放在 iframe 里，页面发现自己在框架里时（`REMOTE`），把消息交给外层 `convoyPost` 转发，复制和选图片在手机上自己做，照片先缩到长边 1600 像素。`sw.js` 收推送、点通知打开会话，页面文件网络优先、断网时用缓存。
+- **手机**（`remote/web`）：添加到主屏幕的网页应用。会话列表照 iOS 的分组列表：页面底色比卡片暗一档（`--page`），「等你处理 / 运行中 / 未读 / 最近」各一张圆角卡片，筛选是分段控件，标题是大标题。`index.html` + `app.js` 负责配对、会话列表、设置；对话页直接用 `Resources/chat.html`，放在 iframe 里，页面发现自己在框架里时（`REMOTE`），把消息交给外层 `convoyPost` 转发，复制和选图片在手机上自己做，照片先缩到长边 1600 像素。`sw.js` 收推送、点通知打开会话，页面文件网络优先、断网时用缓存。
 - **中继**（`remote/relay/relay.py`）：只用 Python 标准库。每台 Mac 一个房间，每个方向一个收件箱，消息带序号，重连时按 `Last-Event-ID` 补发；带 `k` 的只留最新一条，每个收件箱最多 4000 条、8 MB、48 小时。中继重启后序号从头来（`epoch` 变了），客户端会全部重收。证书文件变了自动换上，不用重启。
 
 **加密**：配对时 Mac 把 32 字节密钥交给手机，之后所有消息都是 AES-256-GCM，格式 `base64(nonce | 密文 | tag)`，明文第一个字节标记有没有用 raw deflate 压缩。房间号是 `sha256("convoy-room:" + 密钥)` 的前 32 位十六进制，中继只看到房间号和密文。
@@ -353,7 +355,7 @@ open -n -g build/Convoy.app --args --test-unread
 - `--test-ax-observe <应用路径> <秒数>`：把这个应用发出的界面通知逐条记进日志，找能监听的变化时用。
 - `--test-board [会话 id…|rebuild|ctx]`：不带参数列出最近 40 条会话；带 id 把这些会话马上汇总进看板（写入真实看板）；`rebuild` 把所有项目清空后从头汇总；`ctx` 只重写给钩子用的上下文文件和会话对照表。结果写进日志。
 - `--board-hook`：钩子入口，从标准输入读 Claude Code / Codex 的钩子事件。手动试：`echo '{"hook_event_name":"UserPromptSubmit","session_id":"<会话 id>"}' | Convoy --board-hook`。
-- `--demo-shots <目录>`：用编出来的演示会话和项目把界面跑起来，截 README 用的图（主窗口、看板总览、项目详情、引导）。完整窗口截图要给 Convoy 开“屏幕录制”权限。
+- `--demo-shots <目录>`：用编出来的演示会话和项目把界面跑起来，截 README 用的图（主窗口、看板总览、项目详情、引导）。完整窗口截图要给 Convoy 开“屏幕录制”权限，并且用 `open -a /Applications/Convoy.app --args --demo-shots <目录>` 启动（从终端直接跑可执行文件时，权限算在终端头上）。截图时屏幕要亮着、窗口不能被挡住，否则网页处于隐藏状态、不画，截出来聊天区是空的。
 - `--demo-shots <目录> --demo-gif`：按分镜录 README 顶上的动图（会话列表 → 在这里回复 → 回答提问卡片 → 看板），每帧下面加一行说明，输出 `<目录>/demo.gif`。录制时窗口要在前台（被挡住时网页不重画），所以先退出常驻的 Convoy，再用 `open /Applications/Convoy.app --args --demo-shots <目录> --demo-gif --lang zh` 启动（不要加 `-n`，否则拿不到前台）。演示模式不会去原应用里切会话、标已读。
 - `--test-press <应用路径> <按钮名>…`：用辅助功能依次按下那个应用里的按钮或菜单项（`type=文字` 往输入框里填字），测 Convoy 自己的界面时用。
 - `--test-board-render <目录>`：把看板总览和每个项目的看板（大类全展开）离屏画成 PNG（下拉框、开关这类系统控件画不出来，显示成黄色占位）。

@@ -2,9 +2,30 @@ import SwiftUI
 import WebKit
 
 struct WebView: NSViewRepresentable {
+    let host: WebHost
+    func makeNSView(context: Context) -> WebHost { host }
+    func updateNSView(_ v: WebHost, context: Context) {}
+}
+
+/// 聊天页的外层：自己伸到标题栏下面、涂成页面当前的底色，网页视图放在标题栏下方。
+/// 网页伸进标题栏下面的话，macOS 26 会在标题栏处给网页垫一层滚动边缘效果，颜色比页面浅、看得出一道接缝（系统没有接口关掉它）。
+/// 颜色由页面报上来后直接改这一层（setColor），不经过 SwiftUI，免得整个界面重画
+final class WebHost: NSView {
     let web: WKWebView
-    func makeNSView(context: Context) -> WKWebView { web }
-    func updateNSView(_ v: WKWebView, context: Context) {}
+    init(_ web: WKWebView) {
+        self.web = web
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.backgroundColor = contentNS.cgColor
+        addSubview(web)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    func setColor(_ c: NSColor) { layer?.backgroundColor = c.cgColor }
+    override func layout() {
+        super.layout()
+        let top = safeAreaInsets.top
+        web.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - top))
+    }
 }
 
 /// 全应用统一用系统时区（appZone，见 Zone.swift），不受环境变量 TZ 影响；每次现取，系统时区变了才跟得上
@@ -97,11 +118,15 @@ struct SessionRow: View {
 
 // MARK: 配色（参照 Claude：暖白 / 暖灰，强调色橙）
 
-func dyn(_ light: UInt32, _ dark: UInt32) -> Color {
+func dynNS(_ light: UInt32, _ dark: UInt32) -> NSColor {
     func c(_ v: UInt32) -> NSColor { NSColor(srgbRed: CGFloat((v >> 16) & 0xff) / 255, green: CGFloat((v >> 8) & 0xff) / 255, blue: CGFloat(v & 0xff) / 255, alpha: 1) }
-    return Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? c(dark) : c(light) })
+    return NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? c(dark) : c(light) }
 }
+func dyn(_ light: UInt32, _ dark: UInt32) -> Color { Color(nsColor: dynNS(light, dark)) }
 let sidebarBG = dyn(0xF3F1EA, 0x1F1E1D)
+/// 右边内容区（欢迎页、看板）的底色：和 Claude 会话的聊天页一样，跟左栏同一套暖色
+let contentNS = dynNS(0xFAF9F5, 0x262624)
+let contentBG = Color(nsColor: contentNS)
 let claudeOrange = dyn(0xD97757, 0xD97757)
 let appTint: [String: Color] = ["Claude": claudeOrange, "Claude（原版）": claudeOrange, "Codex": dyn(0x3D3D3A, 0xC2C0B6), "Antigravity": dyn(0x4285F4, 0x8AB4F8)]
 
@@ -216,7 +241,7 @@ struct RootView: View {
             } else if model.selectedId == nil && model.draft == nil {
                 WelcomeView(model: model)
             } else {
-                WebView(web: model.chat.web).ignoresSafeArea(edges: .top)
+                WebView(host: model.chat.host).ignoresSafeArea(edges: .top)
             }
         }
         .id(lang.code)
@@ -582,6 +607,7 @@ struct WelcomeView: View {
         .frame(maxWidth: 560)
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(contentBG)
     }
 }
 

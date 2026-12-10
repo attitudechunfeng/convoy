@@ -230,7 +230,7 @@ function renderList() {
   const list = sessions.filter(s => filter === 'all' || s.kind === filter);
   const waiting = list.filter(s => s.waiting), running = list.filter(s => s.running && !s.waiting),
     unread = list.filter(s => s.unread && !s.running && !s.waiting), rest = list.filter(s => !s.waiting && !s.running && !s.unread);
-  const sec = (title, arr) => arr.length ? `<div class="sec">${title}</div>` + arr.map(rowHTML).join('') : '';
+  const sec = (title, arr) => arr.length ? `<div class="sec">${title}</div><div class="grp">${arr.map(rowHTML).join('')}</div>` : '';
   $('list').innerHTML = !sessions.length ? `<div class="emptyl">${net.open ? tr('还没有会话', 'No sessions yet') : tr('连接中…', 'Connecting…')}</div>`
     : usageHTML() + sec(tr('等你处理', 'Needs you'), waiting) + sec(tr('运行中', 'Running'), running) + sec(tr('未读', 'Unread'), unread) + sec(tr('最近', 'Recent'), rest.slice(0, 60));
   if (navigator.setAppBadge) { const n = sessions.filter(s => s.waiting || s.unread).length; (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {}); }

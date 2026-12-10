@@ -189,13 +189,14 @@ func runDemoShots(_ model: Model, out: String) {
         w.setContentSize(demoGif ? NSSize(width: 1180, height: 740) : NSSize(width: 1320, height: 840))
         w.center()
     }
-    if demoGif, let w = NSApp.windows.first(where: { $0.frame.width > 600 }) {
-        // 窗口被别的窗口挡住时网页不重画、截出来是空的：录制期间放到最前面
+    if let w = NSApp.windows.first(where: { $0.frame.width > 600 }) {
+        // 窗口被别的窗口挡住时网页不重画（页面处于隐藏状态）、截出来是空的：截图、录制期间都放到最前面
         NSApp.activate()
         NSRunningApplication.current.activate(options: [.activateAllWindows])
         w.level = .floating
         w.makeKeyAndOrderFront(nil)
-        runDemoGif(model, out: out); return
+        w.orderFrontRegardless()   // 从后台启动时抢不到前台，浮动层级加这一句也能盖在别的窗口上面
+        if demoGif { runDemoGif(model, out: out); return }
     }
     model.mode = .project
     DispatchQueue.main.asyncAfter(deadline: .now() + 2) {

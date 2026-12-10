@@ -275,7 +275,7 @@ struct BoardOverview: View {
     @ObservedObject var store: BoardStore
 
     var body: some View {
-        ScrollView { content }.background(Color(nsColor: .textBackgroundColor))
+        ScrollView { content }.background(contentBG)
     }
 
     var content: some View {
@@ -410,7 +410,7 @@ struct ProjectBoard: View {
                 .onAppear { width = g.size.width }
                 .onChange(of: g.size.width) { width = $0 }
         }
-        .background(Color(nsColor: .textBackgroundColor))
+        .background(contentBG)
     }
 
     private func edit(_ note: String? = nil, _ f: @escaping (inout Project) -> Void) { store.edit(p.id, note: note, f) }

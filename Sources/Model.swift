@@ -527,6 +527,8 @@ final class Model: ObservableObject {
 final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     weak var model: Model?
     let web: WKWebView
+    /// 网页外面那一层（见 WebHost）：标题栏那一条由它涂成页面的底色
+    private(set) lazy var host = WebHost(web)
     private var ready = false
     private var session: Session?
     private var draft: Draft?
@@ -925,6 +927,14 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
     /// 页面（或经中继来自手机）发来的操作
     func receive(_ body: [String: Any]) {
         guard let type = body["type"] as? String else { return }
+        if type == "bg" {
+            // 页面报上它当前的底色（随会话来源、深浅色变）：标题栏那一条铺同一个颜色，网页回弹露出的底也用它
+            if remote == nil, let c = cssColor(body["color"] as? String ?? "") {
+                web.underPageBackgroundColor = c
+                host.setColor(c)
+            }
+            return
+        }
         // 手机上：复制在手机自己做；没有选文件面板；“在应用中打开”没有意义
         if remote != nil, ["open", "copy", "pick"].contains(type) { return }
         if type == "ready" {
@@ -1179,4 +1189,12 @@ func isoNow(_ d: Date) -> String {
     let f = ISO8601DateFormatter()
     f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     return f.string(from: d)
+}
+
+/// 页面算出来的颜色「rgb(38, 38, 36)」「rgba(…)」转成 NSColor；读不懂返回 nil
+func cssColor(_ s: String) -> NSColor? {
+    guard s.hasPrefix("rgb") else { return nil }
+    let n = s.split(whereSeparator: { !"0123456789.".contains($0) }).compactMap { Double($0) }
+    guard n.count >= 3 else { return nil }
+    return NSColor(srgbRed: n[0] / 255, green: n[1] / 255, blue: n[2] / 255, alpha: n.count > 3 ? n[3] : 1)
 }
