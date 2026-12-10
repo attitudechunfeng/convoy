@@ -66,3 +66,30 @@ func testCodexStripDirectives() {
     expectEq(codexStripDirectives(code), "```cpp\nint a;\n\n::std::move(a);\n```", "代码块里的空行和 :: 行不动")
     expectEq(codexStripDirectives("::browser-complete{}"), "", "只有指令就是空的")
 }
+
+// 发消息用的 codex 命令行：新版在 codex-cli/CodexCLI.app 里，旧版直接是 Resources/codex，都没有就是 nil
+func testCodexCLI() {
+    let root = NSTemporaryDirectory() + "convoy-cli-test-\(UUID().uuidString)"
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    let app = root + "/Codex.app"
+    expect(codexCLI(app) == nil, "没有命令行")
+    let old = app + "/Contents/Resources/codex"
+    try? FileManager.default.createDirectory(atPath: app + "/Contents/Resources", withIntermediateDirectories: true)
+    FileManager.default.createFile(atPath: old, contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755])
+    expectEq(codexCLI(app) ?? "", old, "旧版的位置")
+    let new = app + "/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
+    try? FileManager.default.createDirectory(atPath: (new as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+    FileManager.default.createFile(atPath: new, contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755])
+    expectEq(codexCLI(app) ?? "", new, "新版优先")
+}
+
+// 跑命令行：退出码、输出（含错误输出）、超时停掉
+func testRunTool() {
+    let ok = try? runTool("/bin/sh", ["-c", "echo hi; echo err >&2"])
+    expectEq(ok?.status ?? -1, 0, "退出码")
+    expect(ok?.out.contains("hi") == true && ok?.out.contains("err") == true, "标准输出和错误输出都收到")
+    expectEq((try? runTool("/bin/sh", ["-c", "exit 3"]))?.status ?? -1, 3, "失败的退出码")
+    let t0 = Date()
+    let slow = try? runTool("/bin/sleep", ["5"], timeout: 0.5)
+    expect(slow?.status != 0 && Date().timeIntervalSince(t0) < 3, "超时就停掉")
+}

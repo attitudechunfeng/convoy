@@ -1,10 +1,12 @@
 import Cocoa
 import ApplicationServices
 
-// 往会话里发消息。
+// 往会话里发消息。都由原应用自己发出，Convoy 不另起进程跑对话。
 // Antigravity：用它自带的本地接口 agentapi send-message。
-// Codex / Claude：桌面端没有对外的发消息接口（Codex 还给打开的线程加了写锁），
-// 所以模拟手动操作：用链接切到那条会话 → 找到输入框 → 贴进去 → 核对内容 → 回车。消息由原应用自己发出。
+// Codex：用桌面版自带命令行的 codex queue，把消息放进 Codex 自己的队列，桌面版取出来发。
+//   只有「立即发送」（任务在跑时插话）队列做不到，仍走下面的模拟手动操作；没有这个命令的旧版也退回去。
+// Claude：桌面端没有对外的发消息接口（命令行的 --resume 是另起一个进程，桌面版看不到），
+//   所以模拟手动操作：用链接切到那条会话 → 找到输入框 → 贴进去 → 核对内容 → 回车。
 
 struct SendError: Error { let message: String }
 
@@ -36,18 +38,54 @@ func log(_ s: String) {
     data.withUnsafeBytes { buf in _ = write(fd, buf.baseAddress, buf.count) }
 }
 
-func deliver(_ s: Session, _ text: String) async throws {
+/// now：任务在跑时要立刻插话（「立即发送」）。Codex 的队列只能等这一轮结束，插话仍要在窗口里操作
+func deliver(_ s: Session, _ text: String, now: Bool = false) async throws {
     switch s.kind {
     case .antigravity: try await sendAntigravity(s, text)
-    case .codex, .claude: try await sendViaUI(s, text)
+    case .codex: if now && s.running { try await sendViaUI(s, text) } else { try await sendCodex(s, text) }
+    case .claude: try await sendViaUI(s, text)
     }
+}
+
+// MARK: Codex
+
+/// Codex 桌面版自带的命令行：新版在 Resources/codex-cli/CodexCLI.app 里，旧版直接是 Resources/codex
+func codexCLI(_ appPath: String) -> String? {
+    [appPath + "/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex", appPath + "/Contents/Resources/codex"]
+        .first { FileManager.default.isExecutableFile(atPath: $0) }
+}
+
+/// 交给 Codex 自己的队列（`codex queue --thread <会话 id> --message <文字>`），由 Codex 桌面版取出来发：
+/// 空闲的会话几秒内发出，在跑的等这一轮结束。按会话 id 发，不切窗口、不碰输入框，也不会发错会话。
+/// 没有这个命令的旧版 Codex 退回模拟手动操作
+private func sendCodex(_ s: Session, _ text: String) async throws {
+    guard let cli = codexCLI(s.appPath) else { return try await sendViaUI(s, text) }
+    _ = try await ensureRunning(s.appPath)   // 桌面版没开时消息会一直留在队列里，先在后台把它打开
+    let r = try await Task.detached { try runTool(cli, ["queue", "--thread", s.rawId, "--message", text]) }.value
+    log("codex queue \(s.rawId.prefix(8)) exit=\(r.status) \(r.out.prefix(300))")
+    if r.status == 0 { return }
+    if r.out.contains("unrecognized subcommand") { return try await sendViaUI(s, text) }
+    throw SendError(message: tr("Codex 拒收：", "Codex rejected it: ") + r.out.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
 }
 
 // MARK: Antigravity
 
 private func sendAntigravity(_ s: Session, _ text: String) async throws {
     _ = try await ensureRunning(s.appPath)
-    try await Task.detached { try runAgentapi(["send-message", s.rawId, text]) }.value
+    let out = try await Task.detached { try runAgentapi(["send-message", s.rawId, text]) }.value
+    // 接口按会话 id 发，回执里写着收件的会话；对不上就当场报错（Claude、Codex 那种发完再去记录里找的核对用不上：
+    // 这样发的消息在 Antigravity 记录里是系统消息，不是用户消息）
+    if let to = agentapiRecipient(out), to != s.rawId {
+        throw SendError(message: tr("Antigravity 回执里的收件会话不是这一条（\(to.prefix(8))），请去应用里确认", "Antigravity says it delivered to a different conversation (\(to.prefix(8))). Please check in the app."))
+    }
+}
+
+/// agentapi send-message 回执里的收件会话 id：{"response":{"sendMessage":{"recipientId":…}}}；读不出来返回 nil
+func agentapiRecipient(_ out: String) -> String? {
+    guard let a = out.firstIndex(of: "{"), let e = out.lastIndex(of: "}"), a < e,
+          let o = try? JSONSerialization.jsonObject(with: Data(out[a...e].utf8)) as? [String: Any],
+          let m = (o["response"] as? [String: Any])?["sendMessage"] as? [String: Any] else { return nil }
+    return m["recipientId"] as? String
 }
 
 /// 最新的那个 hub 文件里的端口和 csrf 令牌
@@ -85,22 +123,32 @@ func agyRPC(_ method: String, _ body: [String: Any]) async throws -> [String: An
 @discardableResult
 func runAgentapi(_ args: [String]) throws -> String {
     let hub = try agyHub()
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: agyServer)
-    p.arguments = ["agentapi"] + args
     var env = ProcessInfo.processInfo.environment
     env["ANTIGRAVITY_LS_ADDRESS"] = "127.0.0.1:\(hub.port)"
     env["ANTIGRAVITY_CSRF_TOKEN"] = hub.csrf
-    p.environment = env
-    let out = Pipe()
-    p.standardError = out
-    p.standardOutput = out
+    let r = try runTool(agyServer, ["agentapi"] + args, env: env)
+    log("agentapi \(args.first ?? "") exit=\(r.status) \(r.out.prefix(300))")
+    if r.status != 0 { throw SendError(message: tr("Antigravity 拒收：", "Antigravity rejected it: ") + r.out.prefix(200)) }
+    return r.out
+}
+
+/// 跑原应用自带的命令行，等它结束，返回退出码和输出（标准输出、错误输出合在一起）。超过 timeout 秒没结束就停掉它
+func runTool(_ path: String, _ args: [String], env: [String: String]? = nil, timeout: TimeInterval = 60) throws -> (status: Int32, out: String) {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: path)
+    p.arguments = args
+    if let env { p.environment = env }
+    let pipe = Pipe()
+    p.standardOutput = pipe
+    p.standardError = pipe
     try p.run()
+    DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { if p.isRunning { p.terminate() } }
+    // 先读完再等它退出：输出多的时候管道写满，程序会卡住
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
     p.waitUntilExit()
-    let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-    log("agentapi \(args.first ?? "") exit=\(p.terminationStatus) \(text.prefix(300))")
-    if p.terminationStatus != 0 { throw SendError(message: tr("Antigravity 拒收：", "Antigravity rejected it: ") + text.prefix(200)) }
-    return text
+    let out = String(decoding: data, as: UTF8.self)
+    if p.terminationReason == .uncaughtSignal { return (p.terminationStatus, tr("超过 \(Int(timeout)) 秒没有结束", "Didn’t finish within \(Int(timeout)) seconds") + "\n" + out) }
+    return (p.terminationStatus, out)
 }
 
 private func mtimeOf(_ u: URL) -> Date {

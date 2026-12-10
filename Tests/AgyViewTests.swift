@@ -88,3 +88,11 @@ func testAgyTimeParsesMicroseconds() {
     expect(d != nil, "微秒精度的时间能解析")
     expectEq(Int((d!.timeIntervalSince1970 * 1000).rounded()) % 1000, 864, "小数部分没丢")
 }
+
+// agentapi send-message 的回执：取收件会话 id，用来核对发对了会话
+func testAgentapiRecipient() {
+    let out = "{\n  \"response\": {\n    \"sendMessage\": {\n      \"recipientId\": \"c1529dc5-638c-455c-9083-1eeea930fcfe\",\n      \"content\": \"看现在中间结果\"\n    }\n  }\n}\n"
+    expectEq(agentapiRecipient(out) ?? "", "c1529dc5-638c-455c-9083-1eeea930fcfe", "回执里的收件会话")
+    expectEq(agentapiRecipient("I1210 log line\n" + out) ?? "", "c1529dc5-638c-455c-9083-1eeea930fcfe", "前面有日志行也能读")
+    expect(agentapiRecipient("ok") == nil, "读不出来就是 nil")
+}

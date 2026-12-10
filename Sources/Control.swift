@@ -589,6 +589,15 @@ func selfCheck(_ sessions: [Session]) async -> [AppCheck] {
         let mine = sessions.filter { $0.appPath == a.path }
         // 记录格式：最近一条会话能解析出内容
         if let s = mine.first(where: { $0.transcript != nil }) { items.append(CheckItem(name: tr("记录格式", "Transcript format"), ok: !readDetail(s).items.isEmpty)) }
+        // 发消息用的接口：不需要窗口，先查
+        if a.kind == .antigravity {
+            items.append(CheckItem(name: tr("本地接口", "Local API"), ok: (try? await agyRPC("GetPermissionSettings", [:])) != nil))
+        }
+        if a.kind == .codex {
+            // 发消息用的 codex queue：只看帮助，不排任何消息
+            let ok = await Task.detached { codexCLI(a.path).map { (try? runTool($0, ["queue", "--help"], timeout: 10))?.status == 0 } ?? false }.value
+            items.append(CheckItem(name: tr("排队接口", "Queue command"), ok: ok))
+        }
         if AXIsProcessTrusted() {
             let ax = AXUIElementCreateApplication(app.processIdentifier)
             enableWebAX(ax)
@@ -627,9 +636,6 @@ func selfCheck(_ sessions: [Session]) async -> [AppCheck] {
             }
         } else {
             items.append(CheckItem(name: tr("辅助功能权限", "Accessibility permission"), ok: false))
-        }
-        if a.kind == .antigravity {
-            items.append(CheckItem(name: tr("本地接口", "Local API"), ok: (try? await agyRPC("GetPermissionSettings", [:])) != nil))
         }
         out.append(AppCheck(app: a.name, version: appVersion(a.path), items: items))
     }

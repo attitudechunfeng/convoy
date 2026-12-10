@@ -364,7 +364,7 @@ final class Model: ObservableObject {
         guard let s = sessions.first(where: { $0.id == sid }), let i = queue[sid]?.firstIndex(where: { $0.id == qid }) else { return }
         queue[sid]![i].sending = true
         do {
-            try await deliver(s, queue[sid]![i].text)
+            try await deliver(s, queue[sid]![i].text, now: true)
             unqueueSent(sid, qid)
             awaitingRun[sid] = Date()
         } catch {
@@ -989,7 +989,7 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
             }
             try await deliver(s, text)
             reply("result", ["ok": true, "type": type, "notice": ""])
-            confirmArrived(s, text)
+            if s.kind != .antigravity { confirmArrived(s, text) }   // Antigravity 发送时已按回执核对过收件会话
         case "sendNow":
             guard let s = session, let qid = body["qid"] as? String else { return }
             try await model?.sendNow(s.id, qid)
@@ -1090,7 +1090,8 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
         return (text.isEmpty ? "" : text + "\n\n") + tr("附件（请直接读取这些文件）：", "Attachments (read these files directly):") + "\n" + list
     }
 
-    /// 发出去 10 秒内对话记录里应当出现这条消息；没出现就提醒，可能发到了别的会话
+    /// 发出去 10 秒内对话记录里应当出现这条消息，没出现就提醒。
+    /// Claude 是模拟手动操作在原应用窗口里发的，可能落到别的会话；Codex 按会话 id 交给它的队列，没出现说明 Codex 还没取走
     private func confirmArrived(_ s: Session, _ text: String) {
         let key = String(text.filter { !$0.isWhitespace }.prefix(20))
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
@@ -1098,8 +1099,13 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
             self.queue.async {
                 let hit = readTranscript(s).suffix(30).contains { $0.kind == "user" && $0.text.filter { !$0.isWhitespace }.contains(key) }
                 DispatchQueue.main.async {
-                    if !hit { self.call("notice", self.encode(tr("10 秒内没在这条会话的记录里看到刚发的消息，可能发到了 \(s.app) 的别的会话，请去应用里确认",
-                                                         "The message didn’t show up in this session within 10 seconds. It may have gone to another \(s.app) session. Please check in the app."))) }
+                    guard !hit else { return }
+                    let msg = s.kind == .codex
+                        ? tr("消息已交给 Codex 排队，但 10 秒内还没出现在这条会话里：Codex 会在这条会话空下来后发出，可以去 Codex 里看看排队的消息",
+                             "The message is in Codex’s queue but hasn’t shown up in this session after 10 seconds. Codex will send it once the session is free; you can check its queued messages in Codex.")
+                        : tr("10 秒内没在这条会话的记录里看到刚发的消息，可能发到了 \(s.app) 的别的会话，请去应用里确认",
+                             "The message didn’t show up in this session within 10 seconds. It may have gone to another \(s.app) session. Please check in the app.")
+                    self.call("notice", self.encode(msg))
                 }
             }
         }

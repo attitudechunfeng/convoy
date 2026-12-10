@@ -146,7 +146,7 @@ Reading and replying to sessions costs nothing extra. Project board summaries ca
 By default everything stays on your Mac and Convoy uploads nothing. Only when you turn on phone remote does session content go through a relay to your phone, end-to-end encrypted, so the relay (including the one I run) only sees ciphertext. Convoy's own data lives in `~/Library/Application Support/AgentDock` and `~/.agentdock` (folder names kept from its former name, AgentDock).
 
 **Why does it need Accessibility permission?**
-The apps don't offer an interface for things like sending a message, so Convoy clicks their interface for you in the background. Reading sessions doesn't need this permission.
+Messages to Antigravity and Codex go through their own command-line tools, but Claude has no interface for sending a message, and none of the apps offer one for things like switching models or permissions. For those, Convoy clicks the app's interface for you in the background. Reading sessions doesn't need this permission.
 
 **What does "Share board with sessions" change?**
 It's off by default. Turning it on adds one hook to the Claude Code and Codex settings, backing them up first. Turning it off removes the hook and leaves everything else untouched.
