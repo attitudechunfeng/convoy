@@ -96,3 +96,18 @@ func testAgentapiRecipient() {
     expectEq(agentapiRecipient("I1210 log line\n" + out) ?? "", "c1529dc5-638c-455c-9083-1eeea930fcfe", "前面有日志行也能读")
     expect(agentapiRecipient("ok") == nil, "读不出来就是 nil")
 }
+
+func testAgyModelLabel() {
+    let models = [AgyModel(label: "Gemini 4 Neon (High)", id: "gemini-4-neon-high", model: "MODEL_PLACEHOLDER_M532"),
+                  AgyModel(label: "Orchestrator (Neon)", id: "gemini-pro-orchestrator-neon", model: "MODEL_PLACEHOLDER_M537")]
+    // 记录里的模型被 agyItems 写成“Gemini 4 Neon High”显示，换回 id 再找界面上的名字
+    expectEq(agyRecordModelId("Gemini 4 Neon High"), "gemini-4-neon-high", "记录里的模型名换回 id")
+    expectEq(agyModelLabel("c1", recordModel: "Gemini 4 Neon High", models), "Gemini 4 Neon (High)", "按 id 换成界面上的名字")
+    expectEq(agyModelLabel("c1", recordModel: "Gemini Pro Orchestrator Neon", models), "Orchestrator (Neon)", "名字和 id 差得远也能对上")
+    expectEq(agyModelLabel("c1", recordModel: "Some New Model", models), "Some New Model", "列表里没有就原样显示")
+    // 选了还没生效的优先
+    agyPendingModel["c1"] = models[1]
+    expectEq(agyModelLabel("c1", recordModel: "Gemini 4 Neon High", models), "Orchestrator (Neon)", "待生效的选择优先")
+    expectEq(agyModelLabel("c2", recordModel: "Gemini 4 Neon High", models), "Gemini 4 Neon (High)", "别的会话不受影响")
+    agyPendingModel["c1"] = nil
+}

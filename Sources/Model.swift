@@ -538,7 +538,9 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
     private var reading = false
     private var limit = 150             // 默认只推最近 150 条，页面上点“显示更早”再放开
     private var lastHeader = ""
-    private var menu: OpenMenu?
+    private var menu: ChipMenu?
+    /// 记录里最近一次回复用的模型（Antigravity 的模型下拉显示当前值用）
+    private var recordModel = ""
     private let queue = DispatchQueue(label: "agentdock.chat")
     /// 选文件面板：系统的选文件界面在独立进程里，第一次打开要起服务、很慢，所以启动后就先建好
     private lazy var openPanel: NSOpenPanel = {
@@ -826,7 +828,8 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
                     ? tr("回车发送，Shift+回车换行。通过 Antigravity 的本地接口发送。", "Return to send, Shift+Return for a new line. Sent through Antigravity’s local API.")
                     : tr("回车发送，Shift+回车换行。全程在后台操作 \(s.app)，不切前台。", "Return to send, Shift+Return for a new line. \(s.app) is driven in the background and never brought to the front.")
             h = Header(id: s.id, kind: s.kind.rawValue, title: s.title, app: s.app, project: s.project, hint: hint,
-                       model: s.model, perm: s.perm, running: s.running, canOpen: s.link != nil,
+                       model: (s.kind == .antigravity ? agyPendingModel[s.rawId]?.label : nil) ?? s.model, perm: s.perm,
+                       running: s.running, canOpen: s.link != nil,
                        canChip: true, draft: false, waiting: s.waiting, asking: s.asking)
         } else { return }
         let j = encode(h)
@@ -855,6 +858,9 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
         let limit = self.limit
         let phone = remote != nil
         let echo = self.echo?.sid == s.id ? self.echo : nil
+        // Antigravity：选了还没生效的模型先显示它；记录里显示的模型 id 换成界面上的名字
+        let agyPending = s.kind == .antigravity ? agyPendingModel[s.rawId] : nil
+        let agyModels = s.kind == .antigravity ? agyModelCache : []
         var echoIds = self.echoIds
         queue.async {
             let full = readDetail(s)
@@ -884,7 +890,9 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
                 items = items.map(trim)
             }
             var shown = Detail(items: items, tasks: full.tasks, suggestion: full.suggestion,
-                               plan: full.plan, model: full.model, hidden: max(0, full.items.count - limit))
+                               plan: full.plan,
+                               model: agyPending?.label ?? agyModels.first { $0.id == agyRecordModelId(full.model) }?.label ?? full.model,
+                               hidden: max(0, full.items.count - limit))
             shown.steps = full.steps
             shown.ask = full.ask
             shown.bg = full.bg
@@ -899,6 +907,12 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
                 self.taskFiles = full.tasks.filter { $0.status == "running" }.map(\.outputFile)
                 self.rewatch()
                 self.agySteps = full.steps
+                self.recordModel = full.model
+                // 新模型的回复已经出现在记录里：换模型算生效了，之后以 Antigravity 自己记的为准
+                if let p = agyPending, agyRecordModelId(full.model) == p.id, agyPendingModel[s.rawId]?.id == p.id {
+                    agyPendingModel[s.rawId] = nil
+                    log("agy model \(p.id) took effect in \(s.rawId.prefix(8))")
+                }
                 self.ask = full.ask
                 if h != self.lastSent {
                     self.lastSent = h
@@ -960,8 +974,10 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
             do {
                 try await handle(type, body)
             } catch let e as SendError {
+                log("\(remote == nil ? "" : "remote ")\(type) failed: \(e.message)")
                 reply("result", ["ok": false, "notice": e.message, "type": type])
             } catch {
+                log("\(remote == nil ? "" : "remote ")\(type) failed: \(error.localizedDescription)")
                 reply("result", ["ok": false, "notice": error.localizedDescription, "type": type])
             }
         }
@@ -1061,7 +1077,7 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
             reply("result", ["ok": true, "type": type, "notice": tr("已让 \(s.app) 停止", "Stopped \(s.app).")])
         case "chip":
             guard let name = body["chip"] as? String, let chip = Chip(rawValue: name) else { return }
-            if let m = menu { await closeChip(m); menu = nil }
+            if let m = menu { await m.close(); menu = nil }
             if let d = draft {
                 if d.kind == .antigravity {
                     // Antigravity：选项自己列，选完记下，新建时带上
@@ -1080,7 +1096,7 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
                 return
             }
             guard let s = session else { return }
-            let m = try await openChip(s, chip)
+            let m = try await openChipMenu(s, chip, recordModel: recordModel)
             menu = m
             reply("menu", ["chip": chip.rawValue, "items": m.labels, "current": m.before])
         case "choose":
@@ -1094,19 +1110,24 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
             }
             guard let m = menu else { return }
             guard let i = body["index"] as? Int else { return }
-            let more = await chooseChip(m, i)
+            let more = await m.choose(i)
             if more {
                 reply("menu", ["chip": m.chip.rawValue, "items": m.labels, "current": m.before])
             } else {
                 menu = nil
                 if draft != nil { if m.chip == .model { draftModel = m.current } else { draftPerm = m.current } }
                 reply("menuDone", ["chip": m.chip.rawValue, "current": m.current])
+                // Antigravity 选的模型要等下一条消息才生效：头部和详情都换成它，并提示一句
+                if m is AgyModelMenu {
+                    pushHeader(); lastSig = ""; reload()
+                    call("notice", encode(tr("下一条消息起用 \(m.current)", "\(m.current) will be used from your next message")), "true")
+                }
             }
         case "closeMenu":
             agyChip = nil
             if let m = menu {
                 menu = nil
-                await closeChip(m)
+                await m.close()
                 reply("menuDone", ["chip": m.chip.rawValue, "current": m.current])
             }
         default: break

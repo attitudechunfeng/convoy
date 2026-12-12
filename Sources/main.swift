@@ -55,6 +55,24 @@ if let i = args.firstIndex(of: "--test-chip"), args.count > i + 2 {
     }
     NSApplication.shared.run()
 }
+// 演练：--test-choose <会话 id> <model|perm> <选项开头的文字> [ui]，走手机同一条路选中一项后读回当前值；末尾加 ui 强制在窗口里点
+if let i = args.firstIndex(of: "--test-choose"), args.count > i + 3 {
+    let s = scanSessions().first { $0.id == args[i + 1] }!
+    let chip = Chip(rawValue: args[i + 2])!, want = args[i + 3]
+    let ui = args.count > i + 4 && args[i + 4] == "ui"
+    Task { @MainActor in
+        do {
+            let p: ChipMenu = ui ? try await openChip(s, chip) : try await openChipMenu(s, chip)
+            log("test-choose \(s.title): current=\(p.current) items=\(p.labels)")
+            guard let k = p.labels.firstIndex(where: { $0.hasPrefix(want) }) else { log("test-choose FAIL 没有「\(want)」"); await p.close(); exit(1) }
+            let more = await p.choose(k)
+            log("test-choose chose \(want) more=\(more) current=\(p.current)")
+            if more { await p.close() }
+        } catch let e as SendError { log("test-choose FAIL \(e.message)") }
+        exit(0)
+    }
+    NSApplication.shared.run()
+}
 if args.contains("--test-usage") {
     Task { @MainActor in
         for a in await readUsage() { log("usage \(a.app): \(a.items.map { "\($0.label) \($0.used.map { Int(($0 * 100).rounded()) } ?? -1)% \($0.note)" })") }

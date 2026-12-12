@@ -156,6 +156,9 @@ footer { padding: 0 28px 18px; }
 .dd .it .sub { color: var(--muted); font-size: 12px; margin-left: 6px; }
 .dd .cur { font-size: 11px; color: var(--faint); padding: 4px 10px 6px; }
 .dd .wait { padding: 10px; color: var(--muted); font-size: 13px; }
+.dd .err { padding: 8px 10px 6px; font-size: 13px; line-height: 1.45; }
+.dd .err::before { content: '⚠︎ '; color: #d9822b; }
+.dd .it.retry { color: var(--link, #339cff); }
 
 /* 后台任务 */
 #tasksBtn { display: none; }
@@ -1375,6 +1378,12 @@ $('chipModel').addEventListener('click', e => { e.stopPropagation(); openMenu('m
 $('chipPerm').addEventListener('click', e => { e.stopPropagation(); openMenu('perm'); });
 $('dd').addEventListener('click', e => {
   e.stopPropagation();
+  if (e.target.closest('[data-retry]')) {
+    const chip = S.menuOpen;
+    closeMenu(true);
+    openMenu(chip);
+    return;
+  }
   const it = e.target.closest('[data-i]');
   if (!it) return;
   $('dd').innerHTML = `<div class="wait">${tr('正在切换…', 'Switching…')}</div>`;
@@ -1466,6 +1475,8 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', reportBG);
 window.AD = {
   setSession(s) {
     const changed = !S.session || S.session.id !== s.id;
+    // 同一条会话重推头部时没带模型（Antigravity 的模型从记录里读）：留着之前的，不闪回「模型」
+    if (!changed && !s.model && S.session.model) { s.model = S.session.model; s.modelFromDetail = true; }
     S.session = s;
     document.body.dataset.kind = s.kind;
     reportBG();
@@ -1508,7 +1519,10 @@ window.AD = {
     const first = !S.json;
     S.json = 'x'; S.hidden = d.hidden || 0; S.items = d.items; S.tasks = d.tasks; S.suggestion = d.suggestion; S.plan = d.plan;
     S.agyBg = d.bg || null;
-    if (d.model && S.session && !S.session.model) { S.session.model = d.model; renderChips(); }
+    // 头部没写模型时用记录里的（Antigravity 一直这样）：记录里的变了也跟着变
+    if (d.model && S.session && (!S.session.model || S.session.modelFromDetail) && S.session.model !== d.model) {
+      S.session.model = d.model; S.session.modelFromDetail = true; renderChips();
+    }
     render(); renderTasks(); renderAsk(d.ask); tickProgress(); updateProgress();
     if (first) $('scroll').scrollTop = $('scroll').scrollHeight;
   },
@@ -1517,6 +1531,11 @@ window.AD = {
       S.sending = false; input.disabled = false;
       if (r.ok) { input.value = ''; S.att = []; renderAtts(); }
       autosize(); input.focus();
+    }
+    if ((r.type === 'chip' || r.type === 'choose') && !r.ok && S.menuOpen) {
+      // 没打开 / 没切成：原因留在菜单里，不是一闪而过的一行小字（手机上常被看漏，只会觉得点了没反应）
+      $('dd').innerHTML = `<div class="err">${esc(r.notice || tr('没成功', 'That didn’t work'))}</div><div class="it retry" data-retry="1">${tr('重试', 'Try again')}</div>`;
+      return;
     }
     if (r.type === 'chip' || r.type === 'choose') closeMenu(true);
     if (r.type === 'answer' && S.ask) { S.ask.busy = r.ok; askUpdate(); }

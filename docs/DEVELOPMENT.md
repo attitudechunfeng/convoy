@@ -148,9 +148,13 @@ GitHub Actions（`.github/workflows/ci.yml`）在每次推送和 PR 上编译一
 
 - 回车发送，Shift+回车换行，输入法组字时按回车不发送。
 - **模型 / 强度、权限下拉**（三个应用都有）
-  - 点开时在后台按下原应用里对应的下拉框，把真实选项读过来；选哪项就在原应用里点哪项。
+  - Claude、Codex 的模型和强度，以及三个应用的权限：点开时在后台按下原应用里对应的下拉框，把真实选项读过来；选哪项就在原应用里点哪项。
+  - Antigravity 的模型不碰窗口：列表从本地服务（`GetCascadeModelConfigData`）读，当前值是记录里最近一次回复用的模型（记录里写的是 id，按列表换成界面上的名字）。选中后先记下（`agyPendingModel`），下一条从 Convoy 发出的消息带上它（见下面「发送」）；Antigravity 把模型记在会话上，之后从哪儿发都沿用，窗口里的下拉也跟着变。在窗口里点下拉没用：窗口里的选择只跟着窗口里发的消息走，`agentapi` 发的消息仍用会话原来的模型。
   - Codex 的强度是滑块，用「降低 / 提高强度」两项调。
   - 不选直接关掉时，按 Esc；Claude 的下拉 Esc 关不掉，就重新点一下当前那项。
+  - 原应用窗口关着时（侧栏也就不在），用直达链接在后台打开这条会话再点，不切前台。Antigravity 没有直达链接。
+  - 打不开、切不成时，原因留在下拉菜单里，带「重试」，不是输入框上方一闪而过的一行小字（手机上会被看漏，只觉得点了没反应）。
+- **Mac 锁屏时**：系统不让辅助功能读窗口内容（读到的窗口只剩菜单栏），所以凡是要点原应用界面的操作都做不成：Claude、Codex 的模型 / 权限下拉和 Antigravity 的权限下拉、Claude 发消息、Claude 和 Codex 的停止、批准和回答、Codex 的「立即发送」。这些操作先查锁屏（`screenLocked()`），锁着就直接说明，并说这个应用哪些操作照常能用（`lockedError`）。走本地接口的不受影响：Codex 发消息（`codex queue`）、Antigravity 发消息、切模型、停止和批准。Claude 桌面版没有不经窗口的接口（直达链接只能打开会话或预填新会话，发不出去），Codex 改模型的接口（`thread/settings/update`）只在桌面版和它自带服务之间的管道里，外面调不到，这两样锁屏时没有办法。手机远程时 Mac 多半锁着，这一条最常见。
 - **停止**：在跑时出现 ■。Claude、Codex 按的是原应用输入框旁的「停止」；Antigravity 调它本地服务的 `CancelCascadeInvocation`。
 - **排队**（参照 Claude）
   - 任务在跑时发的消息，默认在 Convoy 里按顺序排队，显示成虚线框的气泡；会话空闲后按顺序逐条发出，每发一条都等它开始跑再发下一条。
@@ -191,6 +195,7 @@ GitHub Actions（`.github/workflows/ci.yml`）在每次推送和 PR 上编译一
 ## 发送怎么做到不切前台
 
 - **Antigravity**：调它自带的 `agentapi send-message`，按会话 id 发；回执里的收件会话（`recipientId`）对不上就当场报错。这样发的消息在它记录里是系统消息（灰色卡片），不是用户消息，所以不做下面那种发完去记录里找的核对。
+  - 在 Convoy 里给这条会话换了模型、还没生效时，改调本地服务的 `SendUserCascadeMessage`，`cascadeConfig.plannerConfig.requestedModel.model` 填模型的枚举值（`MODEL_PLACEHOLDER_…`）；只填这一项，其余配置沿用会话原来的。这样发的是一条普通用户消息。`agentapi send-message` 带不了模型（`--model` 只配 `--as-user`，那是给 sidecar 用的）。记录里出现新模型的回复后，待生效的选择清掉。
 - **Codex**：调桌面版自带命令行（`ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex`，旧版是 `Resources/codex`）的 `codex queue --thread <会话 id> --message <文字>`，消息进 Codex 自己的队列（`~/.codex/queue_1.sqlite`），由桌面版取出来发：空闲的会话约 3 秒后变成一条普通用户消息（桌面版自己去看队列的间隔，外面催不了），在跑的等这一轮结束。Codex 没开时先在后台把它打开。
   - 不加 `--resume`：它要连单独的 Codex 后台服务（`codex app-server daemon`，控制套接字在 `~/.codex/app-server-control/`），本机没有时只报警告、不提速；真有的话会话会被那个服务接过去跑，而不是桌面版。
   - 等桌面版取走的这几秒，Convoy 先把消息摆在对话末尾（占位），记录里出现同一条后由它接替，沿用占位的 id，页面不闪不跳；90 秒还没出现就撤掉占位。

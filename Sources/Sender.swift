@@ -74,6 +74,18 @@ private func sendCodex(_ s: Session, _ text: String) async throws {
 
 private func sendAntigravity(_ s: Session, _ text: String) async throws {
     _ = try await ensureRunning(s.appPath)
+    // 在 Convoy 里换了模型：这条用本地服务的发消息接口带上新模型（agentapi send-message 不能带模型），
+    // 它会作为一条用户消息记下。Antigravity 把模型记在会话上，之后不管从哪儿发都沿用。
+    // 记录里出现新模型的回复后，详情页会把这个待发的选择清掉（见 ChatController.reload）
+    if let m = agyPendingModel[s.rawId], !m.model.isEmpty {
+        _ = try await agyRPC("SendUserCascadeMessage", [
+            "cascadeId": s.rawId,
+            "items": [["text": text]],
+            "cascadeConfig": ["plannerConfig": ["requestedModel": ["model": m.model]]],
+        ])
+        log("agy send \(s.rawId.prefix(8)) with model \(m.id)")
+        return
+    }
     let out = try await Task.detached { try runAgentapi(["send-message", s.rawId, text]) }.value
     // 接口按会话 id 发，回执里写着收件的会话；对不上就当场报错（Claude、Codex 那种发完再去记录里找的核对用不上：
     // 这样发的消息在 Antigravity 记录里是系统消息，不是用户消息）
@@ -225,6 +237,7 @@ func sendViaUI(_ s: Session, _ text: String, dryRun: Bool = false) async throws 
     guard AXIsProcessTrusted() else {
         throw SendError(message: tr("Convoy 还没有“辅助功能”权限，没法替你操作 \(s.app)。到 系统设置 → 隐私与安全性 → 辅助功能 里打开 Convoy", "Convoy doesn’t have Accessibility permission yet, so it can’t operate \(s.app) for you. Turn on Convoy in System Settings → Privacy & Security → Accessibility."))
     }
+    if screenLocked() { throw lockedError(s.kind, s.app) }
     let app = try await ensureRunning(s.appPath)
     let me = NSRunningApplication.current
     let ax = AXUIElementCreateApplication(app.processIdentifier)
@@ -389,14 +402,43 @@ func sendButton(_ composer: AXUIElement) -> AXUIElement? {
 
 func composerValue(_ c: AXUIElement) -> String { (axGet(c, kAXValueAttribute) as String?) ?? "" }
 
+/// Mac 锁屏时，系统不让辅助功能读窗口内容（读到的窗口只剩菜单栏），凡是要点原应用界面的操作都做不成。
+/// 手机远程时这是常态（人不在电脑前），要先查出来、直接说明，不然只会报“没切到这条会话”
+func screenLocked() -> Bool {
+    ((CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool) ?? false
+}
+
+/// 锁屏时做不成的操作报这个：说清原因，再说这个应用哪些操作不受影响（那些走应用自己的接口，不碰窗口）
+func lockedError(_ kind: Kind, _ app: String) -> SendError {
+    let still: String
+    switch kind {
+    case .antigravity: still = tr("发消息、切模型、停止、批准不受影响", "Sending, switching models, stopping and approving still work.")
+    case .codex: still = tr("普通发消息不受影响：交给 Codex 排队，用会话当前的模型", "Regular sending still works: Codex queues the message and uses the session’s current model.")
+    case .claude: still = tr("Claude 没有不经窗口的接口，发消息也要等解锁", "Claude has no way in that bypasses its window, so sending also has to wait.")
+    }
+    return SendError(message: tr("Mac 锁屏时，系统不让 Convoy 操作 \(app) 的窗口，这一项要解锁后再试。", "macOS doesn’t let Convoy operate \(app)’s window while the Mac is locked, so this has to wait until it’s unlocked. ") + still)
+}
+
 /// 后台切到这条会话：已经是当前会话就不动；否则按侧栏按钮。返回窗口和输入框
-func navigateQuietly(_ ax: AXUIElement, _ s: Session) async -> (win: AXUIElement, composer: AXUIElement)? {
+/// open：窗口关着（侧栏也就不在）时，用直达链接在后台打开这条会话，不切前台。只给你主动发起的操作用（选模型、停止、回答），
+/// 标已读这类顺带的事不该把关掉的窗口打开
+func navigateQuietly(_ ax: AXUIElement, _ s: Session, open: Bool = false) async -> (win: AXUIElement, composer: AXUIElement)? {
     if demoMode { return nil }   // 演示模式不碰真实的原应用
     if let t = findTarget(ax, s) { return t }
-    guard let b = sidebarButton(ax, s) else { return nil }
-    AXUIElementPerformAction(b, kAXPressAction as CFString)
+    if let b = sidebarButton(ax, s) {
+        AXUIElementPerformAction(b, kAXPressAction as CFString)
+        for _ in 0..<20 {
+            await sleep(0.25)
+            if let t = findTarget(ax, s) { return t }
+        }
+    }
+    guard open, let link = s.link else { return nil }
+    log("\(s.app) \(s.rawId): 窗口里没找到，在后台用直达链接打开")
+    let cfg = NSWorkspace.OpenConfiguration()
+    cfg.activates = false
+    _ = try? await NSWorkspace.shared.open([link], withApplicationAt: URL(fileURLWithPath: s.appPath), configuration: cfg)
     for _ in 0..<20 {
-        await sleep(0.25)
+        await sleep(0.3)
         if let t = findTarget(ax, s) { return t }
     }
     return nil

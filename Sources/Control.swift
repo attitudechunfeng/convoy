@@ -9,6 +9,7 @@ enum Chip: String { case model, perm }
 
 private func appAX(_ s: Session) async throws -> (NSRunningApplication, AXUIElement) {
     guard AXIsProcessTrusted() else { throw SendError(message: tr("Convoy 还没有“辅助功能”权限", "Convoy doesn’t have Accessibility permission yet")) }
+    if screenLocked() { throw lockedError(s.kind, s.app) }
     let app = try await ensureRunning(s.appPath)
     let ax = AXUIElementCreateApplication(app.processIdentifier)
     enableWebAX(ax)
@@ -96,7 +97,7 @@ func chipButton(_ composer: AXUIElement, _ chip: Chip, _ kind: Kind) -> AXUIElem
 
 func openChip(_ s: Session, _ chip: Chip) async throws -> OpenMenu {
     let (app, ax) = try await appAX(s)
-    guard let (_, composer) = await navigateQuietly(ax, s) else { throw SendError(message: tr("没在 \(s.app) 里切到这条会话", "Couldn’t switch to this session in \(s.app)")) }
+    guard let (_, composer) = await navigateQuietly(ax, s, open: true) else { throw SendError(message: tr("没在 \(s.app) 里切到这条会话", "Couldn’t switch to this session in \(s.app)")) }
     return try await openChipOn(app, ax, composer, chip, s.kind)
 }
 
@@ -248,6 +249,7 @@ func newSession(kind: Kind, appPath: String, folder: String, text: String,
 /// 在原应用里点“在 某目录 中新建”，等新会话的空输入框出来
 func openNewSessionUI(kind: Kind, appPath: String, folder: String) async throws -> NewSessionUI {
     guard AXIsProcessTrusted() else { throw SendError(message: tr("Convoy 还没有“辅助功能”权限", "Convoy doesn’t have Accessibility permission yet")) }
+    if screenLocked() { throw lockedError(kind, kind == .claude ? "Claude" : "Codex") }
     let app = try await ensureRunning(appPath)
     let ax = AXUIElementCreateApplication(app.processIdentifier)
     enableWebAX(ax)
@@ -292,11 +294,95 @@ func sendInComposer(_ ui: NewSessionUI, _ text: String) async throws {
 let agyPresets = ["Request Review", "Default", "Auto", "Turbo"]
 
 func agyModels() async -> [(label: String, id: String)] {
-    guard let r = try? await agyRPC("GetCascadeModelConfigData", [:]) else { return [] }
-    return ((r["clientModelConfigs"] as? [[String: Any]]) ?? []).compactMap { c in
+    await agyModelConfigs().map { ($0.label, $0.id) }
+}
+
+/// Antigravity 的一个模型：界面上的名字、命令行用的 id（gemini-4-neon-high）、接口里的枚举值（MODEL_PLACEHOLDER_M532）
+struct AgyModel { let label, id, model: String }
+
+func agyModelConfigs() async -> [AgyModel] {
+    guard let r = try? await agyRPC("GetCascadeModelConfigData", [:]) else { return agyModelCache }
+    let list: [AgyModel] = ((r["clientModelConfigs"] as? [[String: Any]]) ?? []).compactMap { c in
         guard c["disabled"] as? Bool != true, let l = c["label"] as? String, let id = c["modelId"] as? String else { return nil }
-        return (l, id)
+        return AgyModel(label: l, id: id, model: (c["modelOrAlias"] as? [String: Any])?["model"] as? String ?? "")
     }
+    if !list.isEmpty { agyModelCache = list }
+    return list
+}
+
+/// 上次读到的模型列表：把记录里的模型 id 换成界面上的名字时用
+var agyModelCache: [AgyModel] = []
+
+// MARK: 模型 / 权限下拉的两种做法：在原应用窗口里点（OpenMenu），或 Antigravity 的模型走它的本地接口（AgyModelMenu）
+
+protocol ChipMenu: AnyObject {
+    var chip: Chip { get }
+    /// 给页面看的选项
+    var labels: [String] { get }
+    /// 打开前的值
+    var before: String { get }
+    /// 现在的值（选完后用来刷新页面上的标签）
+    var current: String { get }
+    /// 选第 index 项。点开了下一层就返回 true，选项换成下一层的
+    func choose(_ index: Int) async -> Bool
+    func close() async
+}
+
+extension OpenMenu: ChipMenu {
+    func choose(_ index: Int) async -> Bool { await chooseChip(self, index) }
+    func close() async { await closeChip(self) }
+}
+
+/// 在手机或详情页上给 Antigravity 会话选好、还没随消息发出去的模型（按会话 id）。
+/// Antigravity 的模型是跟着用户消息走的：下一条从 Convoy 发出的消息带上它，之后这条会话就一直用它
+var agyPendingModel: [String: AgyModel] = [:]
+
+/// Antigravity 选模型：列表从本地接口读，选中后先记下，发下一条消息时带上（见 sendAntigravity）。
+/// 不碰窗口，所以 Mac 锁屏时也能用；也不会在 Antigravity 窗口里切会话
+final class AgyModelMenu: ChipMenu {
+    let chip = Chip.model
+    let conversation: String
+    let models: [AgyModel]
+    let before: String
+    private(set) var current: String
+    var labels: [String] { models.map(\.label) }
+
+    init(conversation: String, models: [AgyModel], current: String) {
+        self.conversation = conversation; self.models = models; before = current; self.current = current
+    }
+
+    func choose(_ index: Int) async -> Bool {
+        guard models.indices.contains(index) else { return false }
+        let m = models[index]
+        agyPendingModel[conversation] = m
+        current = m.label
+        log("agy model picked \(conversation.prefix(8)): \(m.id) (\(m.model)), sent with the next message")
+        return false
+    }
+
+    func close() async {}
+}
+
+/// 这条 Antigravity 会话现在的模型名：选了还没生效的优先，其次是记录里最近一次回复用的模型
+func agyModelLabel(_ conversation: String, recordModel: String, _ models: [AgyModel]) -> String {
+    if let p = agyPendingModel[conversation] { return p.label }
+    let id = agyRecordModelId(recordModel)
+    return models.first { $0.id == id }?.label ?? recordModel
+}
+
+/// 记录里的模型（agyItems 把 gemini-4-neon-high 写成 Gemini 4 Neon High 显示）换回 id
+func agyRecordModelId(_ recordModel: String) -> String {
+    recordModel.lowercased().replacingOccurrences(of: " ", with: "-")
+}
+
+/// 打开会话输入框旁的下拉。Antigravity 的模型走本地接口，其余在原应用窗口里点
+func openChipMenu(_ s: Session, _ chip: Chip, recordModel: String = "") async throws -> ChipMenu {
+    if s.kind == .antigravity && chip == .model {
+        let models = await agyModelConfigs()
+        guard !models.isEmpty else { throw SendError(message: tr("没读到 Antigravity 的模型列表，确认它在运行", "Couldn’t read Antigravity’s model list. Make sure it’s running.")) }
+        return AgyModelMenu(conversation: s.rawId, models: models, current: agyModelLabel(s.rawId, recordModel: recordModel, models))
+    }
+    return try await openChip(s, chip)
 }
 
 func axNodesIn(_ win: AXUIElement) -> [AXNode] {
@@ -322,7 +408,7 @@ func stopSession(_ s: Session) async throws {
         return
     }
     let (_, ax) = try await appAX(s)
-    guard let (_, c) = await navigateQuietly(ax, s) else { throw SendError(message: tr("没在 \(s.app) 里切到这条会话", "Couldn’t switch to this session in \(s.app)")) }
+    guard let (_, c) = await navigateQuietly(ax, s, open: true) else { throw SendError(message: tr("没在 \(s.app) 里切到这条会话", "Couldn’t switch to this session in \(s.app)")) }
     guard let b = buttonsNear(c).first(where: { L.any(axLabel($0), L.stop) }) else { throw SendError(message: tr("\(s.app) 里这条会话没有在跑", "This session isn’t running in \(s.app)")) }
     AXUIElementPerformAction(b, kAXPressAction as CFString)
     log("stop \(s.app) \(s.title)")
@@ -556,6 +642,7 @@ func answerApproval(_ s: Session, _ a: Approval, _ index: Int) async throws {
         log("approval antigravity \(s.title): allow=\(allow)")
         return
     }
+    if screenLocked() { throw lockedError(s.kind, s.app) }
     AXUIElementPerformAction(a.buttons[index], kAXPressAction as CFString)
     log("approval \(s.app) \(s.title): pressed \(a.labels[index])")
 }
@@ -702,10 +789,11 @@ private func isChecked(_ e: AXUIElement) -> Bool { ((axGet(e, kAXValueAttribute)
 
 func answerAsk(_ s: Session, _ ask: PendingAsk, _ answers: [AskAnswer]) async throws {
     guard AXIsProcessTrusted() else { throw SendError(message: tr("Convoy 还没有辅助功能权限", "Convoy doesn’t have Accessibility permission yet")) }
+    if screenLocked() { throw lockedError(s.kind, s.app) }
     guard let app = runningApp(s.appPath) else { throw SendError(message: tr("\(s.app) 没在运行", "\(s.app) isn’t running")) }
     let ax = AXUIElementCreateApplication(app.processIdentifier)
     enableWebAX(ax)
-    guard let (win, _) = await navigateQuietly(ax, s) else { throw SendError(message: tr("在 \(s.app) 里没找到这条会话", "Couldn’t find this session in \(s.app)")) }
+    guard let (win, _) = await navigateQuietly(ax, s, open: true) else { throw SendError(message: tr("在 \(s.app) 里没找到这条会话", "Couldn’t find this session in \(s.app)")) }
     for (i, q) in ask.questions.enumerated() where i < answers.count {
         let a = answers[i]
         // 找到这道题：卡片停在别的题上就翻过去
