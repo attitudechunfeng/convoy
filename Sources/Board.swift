@@ -901,32 +901,10 @@ func runBoardAgent(system: String, prompt: String, settings: BoardSettings) asyn
                                "--disable-slash-commands", "--settings", "{\"disableAllHooks\":true}", "--output-format", "json",
                                "--system-prompt", system]
     }
-    let input = Pipe(), output = Pipe(), errPipe = Pipe()
-    p.standardInput = input; p.standardOutput = output; p.standardError = errPipe
     let full = settings.agent == "codex" ? system + "\n\n---\n\n" + prompt : prompt
-    let result: (Int32, Data, Data) = try await withCheckedThrowingContinuation { cont in
-        let q = DispatchQueue(label: "agentdock.board.agent")
-        q.async {
-            do { try p.run() } catch { cont.resume(throwing: BoardError(tr("启动汇总 agent 失败：", "Couldn't start the summarizer: ") + error.localizedDescription)); return }
-            let killer = DispatchWorkItem { if p.isRunning { p.terminate() } }
-            q.asyncAfter(deadline: .now() + 300, execute: killer)
-            DispatchQueue.global().async {
-                input.fileHandleForWriting.write(Data(full.utf8))
-                try? input.fileHandleForWriting.close()
-            }
-            var errData = Data()
-            let g = DispatchGroup(); g.enter()
-            DispatchQueue.global().async { errData = errPipe.fileHandleForReading.readDataToEndOfFile(); g.leave() }
-            let out = output.fileHandleForReading.readDataToEndOfFile()
-            g.wait()
-            p.waitUntilExit()
-            killer.cancel()
-            cont.resume(returning: (p.terminationStatus, out, errData))
-        }
-    }
-    let (code, out, err) = result
+    defer { if let f = outFile { try? FileManager.default.removeItem(at: f) } }
+    let (code, out, err) = try await runBoardProcess(p, prompt: full)
     if settings.agent == "codex" {
-        defer { if let f = outFile { try? FileManager.default.removeItem(at: f) } }
         guard code == 0, let f = outFile, let s = try? String(contentsOf: f, encoding: .utf8), !s.isEmpty else {
             throw BoardError(tr("Codex 汇总失败（退出码 \(code)）：", "Codex summarizer failed (exit code \(code)): ") + String(decoding: err.suffix(300), as: UTF8.self))
         }
@@ -939,6 +917,45 @@ func runBoardAgent(system: String, prompt: String, settings: BoardSettings) asyn
     return o["result"] as? String ?? ""
 }
 
+// 管道可能在读写时阻塞。放到并发队列，避免占住 Swift 并发线程或阻塞超时任务。
+private func boardIO<T>(_ work: @escaping () throws -> T) async throws -> T {
+    try await withCheckedThrowingContinuation { cont in
+        DispatchQueue.global().async { cont.resume(with: Result { try work() }) }
+    }
+}
+
+func runBoardProcess(_ p: Process, prompt: String, timeout: TimeInterval = 300) async throws -> (Int32, Data, Data) {
+    let input = Pipe(), output = Pipe(), errPipe = Pipe()
+    p.standardInput = input; p.standardOutput = output; p.standardError = errPipe
+    let writer = input.fileHandleForWriting
+    // 子进程提前关闭 stdin 时，只让这根管道返回 EPIPE，避免 SIGPIPE 结束整个应用。
+    guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else {
+        let reason = String(cString: strerror(errno))
+        throw BoardError(tr("设置汇总管道失败：", "Couldn't configure summarizer input: ") + reason)
+    }
+    do { try p.run() } catch {
+        throw BoardError(tr("启动汇总 agent 失败：", "Couldn't start the summarizer: ") + error.localizedDescription)
+    }
+    let killer = DispatchWorkItem { if p.isRunning { p.terminate() } }
+    DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killer)
+    defer { killer.cancel() }
+
+    // 同时排空两个输出管道。写完（或写失败）都要关掉输入，等进程退出后再判断结果。
+    async let stdout = boardIO { try output.fileHandleForReading.readToEnd() ?? Data() }
+    async let stderr = boardIO { try errPipe.fileHandleForReading.readToEnd() ?? Data() }
+    let written = try await boardIO {
+        let result = Result { try writer.write(contentsOf: Data(prompt.utf8)) }
+        try writer.close()
+        p.waitUntilExit()
+        return result
+    }
+    let (out, err) = try await (stdout, stderr)
+    if case .failure(let error) = written {
+        let detail = err.isEmpty ? error.localizedDescription : String(decoding: err.suffix(300), as: UTF8.self)
+        throw BoardError(tr("汇总输入未写完（退出码 \(p.terminationStatus)）：", "Incomplete summarizer input (exit code \(p.terminationStatus)): ") + detail)
+    }
+    return (p.terminationStatus, out, err)
+}
 
 // MARK: Gemini：借开着的 Antigravity 临时开一个对话，拿到回复就删掉
 

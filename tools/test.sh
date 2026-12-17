@@ -9,7 +9,7 @@ MAIN=build/test-main/main.swift
 # 按名字把所有测试都调一遍，最后报数
 {
   echo 'import Foundation'
-  grep -ho '^func test[A-Za-z0-9_]*()' Tests/*.swift | sed 's/^func \(.*\)()/\1()/'
+  sed -nE 's/^func (test[A-Za-z0-9_]+\(\)) async.*/await \1/p; s/^func (test[A-Za-z0-9_]+\(\)) *\{.*/\1/p' Tests/*.swift
   echo 'print("\(passed) passed, \(failed) failed")'
   echo 'exit(failed == 0 ? 0 : 1)'
 } > "$MAIN"
