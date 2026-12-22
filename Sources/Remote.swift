@@ -364,7 +364,9 @@ final class RemoteHub: ObservableObject {
     @Published private(set) var config = RemoteConfig()
     @Published private(set) var state = ""         // 给人看的连接状态
     @Published private(set) var online = false     // 和中继连着
-    @Published private(set) var peer = false       // 手机在线
+    @Published private(set) var peer = false {
+        didSet { chat.setRemoteActive(peer && phoneVisible) }
+    }
     @Published private(set) var pairing: (code: String, expires: Date)?
     @Published var error: String?
     /// 这台 Mac 用的是中继主人的口令：可以管理授权的人
@@ -376,7 +378,9 @@ final class RemoteHub: ObservableObject {
     private(set) lazy var chat = ChatController(remote: self)
     private var link: RelayLink?
     private var sealer: Sealer?
-    private var phoneVisible = false
+    private var phoneVisible = true {
+        didSet { chat.setRemoteActive(peer && phoneVisible) }
+    }
     private var prev: [String: (running: Bool, waiting: Bool)] = [:]
     private var agyNotified = Set<String>()
     private var agyTimer: Timer?
@@ -439,7 +443,7 @@ final class RemoteHub: ObservableObject {
             case .failed(let why): log("remote: relay lost: \(why)"); self.online = false; self.peer = false; self.state = tr("连接断了，稍后重试", "Disconnected, retrying"); self.error = why
             }
         }
-        l.onPeer = { [weak self] p in self?.peer = p; if !p { self?.phoneVisible = false } }
+        l.onPeer = { [weak self] p in self?.peer = p }
         l.onMessage = { [weak self] m in self?.receive(m) }
         link = l
         l.start()
@@ -656,7 +660,7 @@ final class RemoteHub: ObservableObject {
             let st = (running: s.running, waiting: s.waiting)
             now[s.id] = st
             guard !first, let p = prev[s.id], !config.subs.isEmpty else { continue }
-            if phoneVisible && chat.currentId == s.id { continue }
+            if peer && phoneVisible && chat.currentId == s.id { continue }
             if !p.waiting && st.waiting {
                 notify(title: (s.asking ? tr("等你回答 · ", "Needs your answer · ") : tr("等你批准 · ", "Needs approval · ")) + s.title,
                        body: s.app + (s.project.isEmpty ? "" : " · " + s.project), sid: s.id)
@@ -686,7 +690,7 @@ final class RemoteHub: ObservableObject {
                 let sig = "\(g.trajectoryId):\(g.stepIndex)"
                 guard !agyNotified.contains(sig) else { continue }
                 agyNotified.insert(sig)
-                if phoneVisible && chat.currentId == s.id { continue }
+                if peer && phoneVisible && chat.currentId == s.id { continue }
                 notify(title: tr("等你批准 · ", "Needs approval · ") + s.title, body: a.detail.isEmpty ? s.app : a.detail, sid: s.id)
             }
         }

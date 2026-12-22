@@ -197,7 +197,7 @@ final class Model: ObservableObject {
     let chat = ChatController()
     /// 手机远程
     let remote = RemoteHub()
-    private let scanQueue = DispatchQueue(label: "agentdock.scan") // 串行：扫描里有缓存
+    private let scanQueue = DispatchQueue(label: "agentdock.scan", autoreleaseFrequency: .workItem) // 串行：扫描里有缓存
 
     var selected: Session? { sessions.first { $0.id == selectedId } }
 
@@ -360,6 +360,7 @@ final class Model: ObservableObject {
     }
 
     /// 排队的某条改成立即发送：任务还在跑，就等于插话引导
+    @MainActor
     func sendNow(_ sid: String, _ qid: String) async throws {
         guard let s = sessions.first(where: { $0.id == sid }), let i = queue[sid]?.firstIndex(where: { $0.id == qid }) else { return }
         queue[sid]![i].sending = true
@@ -541,7 +542,7 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
     private var menu: ChipMenu?
     /// 记录里最近一次回复用的模型（Antigravity 的模型下拉显示当前值用）
     private var recordModel = ""
-    private let queue = DispatchQueue(label: "agentdock.chat")
+    private let queue = DispatchQueue(label: "agentdock.chat", autoreleaseFrequency: .workItem)
     /// 选文件面板：系统的选文件界面在独立进程里，第一次打开要起服务、很慢，所以启动后就先建好
     private lazy var openPanel: NSOpenPanel = {
         let p = NSOpenPanel()
@@ -562,8 +563,7 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
         self.remote = remote
         super.init()
         if remote != nil {
-            // 手机那边随时可能在，消息先存在中继里，连上再补发；只推最近 60 条，省流量
-            ready = true
+            // 手机页面可见后才同步详情，只推最近 60 条。
             limit = 60
             return
         }
@@ -607,8 +607,22 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
     private var watched: [String] = []
     private var dirty = false   // 正在读时又变了：读完再读一遍
 
+    // 手机断开或页面隐藏时保留选择，暂停文件监听、实时预览和批准检查。
+    func setRemoteActive(_ active: Bool) {
+        guard active != ready else { return }
+        ready = active
+        if active {
+            syncPage()
+        } else {
+            approvalGen += 1
+            agySteps = nil
+            rewatch()
+            updateLiveTimer()
+        }
+    }
+
     private func rewatch() {
-        guard let f = session?.transcript else { fileWatch = nil; watched = []; return }
+        guard ready, let f = session?.transcript else { fileWatch = nil; watched = []; return }
         // 系统通知里给的是真实路径（/tmp 是 /private/tmp 的链接），比较前先解开链接
         let paths = ([f.path] + taskFiles).map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
         guard paths != watched else { return }
@@ -638,7 +652,8 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
         session = s
         draft = nil
         echo = nil; echoIds = [:]
-        lastSig = ""; lastSent = 0; taskFiles = []; limit = remote == nil ? 150 : 60; agySteps = 0; lastLive = ""; approval = nil; lastApproval = ""; ask = nil
+        lastSig = ""; lastSent = 0; taskFiles = []; limit = remote == nil ? 150 : 60; lastLive = ""; approval = nil; lastApproval = ""; ask = nil
+        agySteps = nil
         lastHeader = ""
         lastState = s.map { "\($0.running)\($0.waiting)\($0.asking)" } ?? ""
         pushHeader()
@@ -656,7 +671,8 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
 
     // MARK: Antigravity 实时预览：它写进记录前，从本地服务取正在生成的那一步
 
-    private var agySteps = 0
+    // 未读到详情前没有偏移量。从 0 轮询会把整条长会话重新拉回来。
+    private var agySteps: Int?
     private var liveBusy = false
     private var lastLive = ""
 
@@ -700,11 +716,13 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
             defer { approvalBusy = false }
             let a: Approval?
             switch s.kind {
-            case .antigravity: a = await agyApproval(s, offset: max(0, agySteps - 3))
+            case .antigravity:
+                guard let agySteps else { return }
+                a = await agyApproval(s, offset: max(0, agySteps - 3))
             case .claude: a = await findApproval(s, navigate: true)
             case .codex: a = await findApproval(s, navigate: false)
             }
-            guard session?.id == s.id else { return }
+            guard ready, session?.id == s.id else { return }
             setApproval(a)
         }
     }
@@ -724,12 +742,13 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
             if !lastLive.isEmpty { lastLive = ""; call("live", "null") }
             return
         }
+        guard let agySteps else { return }
         liveBusy = true
         let offset = max(0, agySteps - 2)
         Task { @MainActor in
             defer { liveBusy = false }
             guard let r = try? await agyRPC("GetCascadeTrajectorySteps", ["cascadeId": s.rawId, "stepOffset": offset]),
-                  session?.id == s.id else { return }
+                  ready, session?.id == s.id else { return }
             let steps = (r["steps"] as? [[String: Any]]) ?? []
             // 最后一个还没完成的模型回复步骤：里面是已经生成出来的那部分文字
             var text = "", thinking = ""
@@ -790,7 +809,8 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
 
     /// 调页面上的 AD.fn(args…)；args 是 JSON 字面量。手机远程时改为经中继发给手机
     private func call(_ fn: String, _ args: String...) {
-        guard ready else { return }
+        // 手机隐藏时仍通过中继返回已经发出的命令的结果。
+        guard ready || remote != nil else { return }
         if let p = detailDump, fn == "setSession" || fn == "setDetail" { try? args.first?.write(toFile: "\(p).\(fn).json", atomically: true, encoding: .utf8) }
         if let r = remote { r.send(fn: fn, args: args, sid: session?.id); return }
         web.evaluateJavaScript("AD.\(fn)(\(args.joined(separator: ",")))")
@@ -811,6 +831,7 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
     }
 
     private func pushHeader() {
+        guard ready else { return }
         var h: Header
         if let d = draft {
             let recent = model?.sessions.first { $0.appPath == d.appPath }
@@ -901,12 +922,16 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
             DispatchQueue.main.async {
                 self.reading = false
                 if self.dirty { self.dirty = false; DispatchQueue.main.async { self.reload() } }
-                guard self.session?.id == s.id else { return }
+                guard self.ready, self.session?.id == s.id else { return }
                 self.echoIds.merge(echoIds) { a, _ in a }
                 if echoDone, let e = echo, self.echo?.id == e.id { self.echo = nil }
                 self.taskFiles = full.tasks.filter { $0.status == "running" }.map(\.outputFile)
                 self.rewatch()
-                self.agySteps = full.steps
+                if s.kind == .antigravity {
+                    let first = self.agySteps == nil
+                    self.agySteps = full.steps
+                    if first { self.checkApproval() }
+                }
                 self.recordModel = full.model
                 // 新模型的回复已经出现在记录里：换模型算生效了，之后以 Antigravity 自己记的为准
                 if let p = agyPending, agyRecordModelId(full.model) == p.id, agyPendingModel[s.rawId]?.id == p.id {
@@ -938,6 +963,18 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
         receive(body)
     }
 
+    private func syncPage() {
+        lastHeader = ""
+        lastSig = ""; lastSent = 0; lastApproval = ""
+        pushHeader()
+        if !lastLive.isEmpty { lastLive = ""; call("live", "null") }
+        pushTimezone()
+        rewatch()
+        reload()
+        checkApproval()
+        updateLiveTimer()
+    }
+
     /// 页面（或经中继来自手机）发来的操作
     func receive(_ body: [String: Any]) {
         guard let type = body["type"] as? String else { return }
@@ -952,15 +989,8 @@ final class ChatController: NSObject, WKScriptMessageHandler, WKNavigationDelega
         // 手机上：复制在手机自己做；没有选文件面板；“在应用中打开”没有意义
         if remote != nil, ["open", "copy", "pick"].contains(type) { return }
         if type == "ready" {
-            ready = true
-            lastHeader = ""
-            lastSig = ""; lastSent = 0
-            pushHeader()
-            // 页面加载期间系统时区可能已经变了：注入的是加载那一刻的，这里再发一次现在的
-            pushTimezone()
-            reload()
-            checkApproval()
-            updateLiveTimer()
+            if remote == nil { ready = true }
+            if ready { syncPage() }
             return
         }
         if type == "debug" { log("web \(body["text"] as? String ?? "")"); return }

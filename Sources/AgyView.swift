@@ -673,7 +673,7 @@ func agyRPCSync(_ method: String, _ body: [String: Any], timeout: TimeInterval =
     req.httpBody = try? JSONSerialization.data(withJSONObject: body)
     let sem = DispatchSemaphore(value: 0)
     var out: [String: Any]?
-    URLSession.shared.dataTask(with: req) { data, resp, _ in
+    agySession.dataTask(with: req) { data, resp, _ in
         defer { sem.signal() }
         guard (resp as? HTTPURLResponse)?.statusCode == 200, let data else { return }
         out = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]

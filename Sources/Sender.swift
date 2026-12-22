@@ -117,6 +117,13 @@ func agyHub() throws -> (port: Int, csrf: String) {
     return (port, o?["csrfToken"] as? String ?? "")
 }
 
+// 轮询的是本机实时状态。共用连接，不把每次的步骤和摘要写进系统缓存。
+let agySession: URLSession = {
+    let config = URLSessionConfiguration.ephemeral
+    config.urlCache = nil
+    return URLSession(configuration: config)
+}()
+
 /// Antigravity 本地服务的接口（只在本机 127.0.0.1，带它自己的 csrf 令牌）
 func agyRPC(_ method: String, _ body: [String: Any]) async throws -> [String: Any] {
     let hub = try agyHub()
@@ -127,7 +134,7 @@ func agyRPC(_ method: String, _ body: [String: Any]) async throws -> [String: An
     req.setValue("1", forHTTPHeaderField: "Connect-Protocol-Version")
     req.setValue(hub.csrf, forHTTPHeaderField: "x-codeium-csrf-token")
     req.httpBody = try JSONSerialization.data(withJSONObject: body)
-    let (data, _) = try await URLSession.shared.data(for: req)
+    let (data, _) = try await agySession.data(for: req)
     let r = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
     if let msg = r["message"] as? String, r["code"] != nil { throw SendError(message: "Antigravity：\(msg)") }
     return r

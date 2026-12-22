@@ -400,9 +400,10 @@ private func history(_ kind: Kind, _ f: URL) -> [Item] {
     guard let size = try? fh.seekToEnd() else { return h.items }
     if size < h.offset { h = Hist() }   // 文件被重写过，从头来
     guard (try? fh.seek(toOffset: h.offset)) != nil else { return h.items }
-    while true {
+    // 预热会连续读几百份记录。每块解析后就释放 Foundation 的临时数据。
+    func readChunk() -> Bool {
         let chunk = fh.readData(ofLength: 8 << 20)
-        if chunk.isEmpty { break }
+        if chunk.isEmpty { return false }
         h.offset += UInt64(chunk.count)
         var data = h.carry
         data.append(chunk)
@@ -417,6 +418,10 @@ private func history(_ kind: Kind, _ f: URL) -> [Item] {
             consumed = start
         }
         h.carry = data.subdata(in: consumed..<data.count)
+        return true
+    }
+    while h.offset < size {
+        if !autoreleasepool(invoking: readChunk) { break }
     }
     hists[f.path] = h
     return h.items
@@ -424,7 +429,8 @@ private func history(_ kind: Kind, _ f: URL) -> [Item] {
 
 func readDetail(_ s: Session) -> Detail {
     if demoMode { return demoDetail(s) }
-    var d = readDetailRaw(s)
+    // 连续刷新不能依赖外层队列空闲时才释放文件尾部和 JSON 对象。
+    var d = autoreleasepool { readDetailRaw(s) }
     if let since = s.procStart {
         for i in d.tasks.indices where d.tasks[i].status == "running" && (isoDate(d.tasks[i].started) ?? .distantPast) < since {
             d.tasks[i].status = "killed"
